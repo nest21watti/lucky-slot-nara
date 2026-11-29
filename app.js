@@ -1,5 +1,5 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・一括ロック)・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・締め作業
+// app.js : 打刻・Luckyスロット(ON/OFF・一括ロック)・180°回転・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・締め作業
 // =========================================================================
 
 // =========================================================================
@@ -28,7 +28,9 @@ let lastScanTime = 0;
 let isMuted = false;
 let isBusyOverlayVisible = false;
 let isSubmittingScan = false;
-let isSlotInputLocked = false; // スロット回転中＋結果表示後2秒間の一括ロックフラグ
+let isRefreshingCache = false;
+let isSlotInputLocked = false; // スロット回転中＋結果表示後ロック時間の一括ロックフラグ
+let screenRotationMode = 'normal'; // 'normal' | 'face' | 'full'（端末一時状態：起動時は通常）
 window.isDropdownActive = false;
 
 // 共有AudioContext＆タイマー管理
@@ -73,6 +75,7 @@ window.onload = function() {
   initFocusGuardListeners();
   renderAllReels(currentReelSymbols);
   renderSlotPowerState();
+  applyScreenRotationUi();
   updatePollButtonsUi();
 
   const initialName = (typeof getActiveAppDisplayName === 'function' && getActiveAppDisplayName())
@@ -82,7 +85,7 @@ window.onload = function() {
   renderSettingsVersionFoot();
 
   if (typeof getGasApiUrl === 'function' && getGasApiUrl()) {
-    fetchDashboard(true);
+    refreshAllAppCaches({ silent: false, isBoot: true });
   } else if (typeof openGasUrlModal === 'function') {
     openGasUrlModal();
   }
@@ -90,6 +93,176 @@ window.onload = function() {
   startPolling();
   setTimeout(() => focusScanInput(), 150);
 };
+
+// =========================================================================
+// 数値ガード（時間設定3項目用）
+// =========================================================================
+function clampSettingNumber(val, minVal, maxVal, defVal) {
+  const n = parseFloat(val);
+  if (isNaN(n)) return defVal;
+  if (n < minVal) return minVal;
+  if (n > maxVal) return maxVal;
+  return n;
+}
+
+function getConfiguredSlotDelayMs() {
+  if (!state.settings) return 0;
+  return Math.round(clampSettingNumber(state.settings.slotDelayMs, 0, 5000, 0));
+}
+
+function getConfiguredSlotCooldownMs() {
+  if (!state.settings) return 1000;
+  return Math.round(clampSettingNumber(state.settings.slotCooldownMs, 300, 5000, 1000));
+}
+
+function getConfiguredPauseSeconds() {
+  if (!state.settings) return 15;
+  return Math.round(clampSettingNumber(state.settings.pauseSeconds, 5, 120, 15));
+}
+
+// =========================================================================
+// 180°画面回転切替（通常 → 対面モード → 全体180°反転 ＋ 案A 解除ボタン）
+// =========================================================================
+function applyScreenRotationUi() {
+  document.body.classList.remove('flip-face', 'flip-full');
+
+  const btn = document.getElementById('rotate-btn');
+  if (btn) {
+    btn.classList.remove('mode-face', 'mode-full');
+  }
+
+  if (screenRotationMode === 'face') {
+    document.body.classList.add('flip-face');
+    if (btn) btn.classList.add('mode-face');
+  } else if (screenRotationMode === 'full') {
+    document.body.classList.add('flip-full');
+    if (btn) btn.classList.add('mode-full');
+    window.scrollTo(0, 0);
+    const inner = document.getElementById('app-scroll-inner');
+    if (inner) inner.scrollTop = 0;
+  }
+
+  if (typeof updateCameraStatusUi === 'function') {
+    updateCameraStatusUi();
+  }
+}
+
+function cycleScreenRotation() {
+  if (screenRotationMode === 'normal') {
+    screenRotationMode = 'face';
+    applyScreenRotationUi();
+    showToast('🔁 対面モード（スロット＆直近確認のみ180°反転）');
+  } else if (screenRotationMode === 'face') {
+    screenRotationMode = 'full';
+    applyScreenRotationUi();
+    showToast('🔁 全体180°反転（右上の「🔁 回転解除」でいつでも戻せます）');
+  } else {
+    screenRotationMode = 'normal';
+    applyScreenRotationUi();
+    showToast('🔁 通常表示に戻しました');
+  }
+  if (!isAlertLocked) setTimeout(() => focusScanInput(), 60);
+}
+
+function resetScreenRotation() {
+  if (screenRotationMode === 'normal') return;
+  screenRotationMode = 'normal';
+  applyScreenRotationUi();
+  showToast('🔁 通常表示に戻しました');
+  if (!isAlertLocked) setTimeout(() => focusScanInput(), 60);
+}
+
+// =========================================================================
+// 6時間キャッシュ一括最新化（起動時・アプリ切替時・手動2か所ボタン共通）
+// =========================================================================
+function setCacheRefreshButtonsUi(loading) {
+  ['cache-refresh-btn-1', 'cache-refresh-btn-2'].forEach(id => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.disabled = !!loading;
+    b.innerText = loading ? '⏳ 更新中' : '🔄 最新化';
+  });
+  const hero = document.getElementById('cache-refresh-hero-btn');
+  if (hero) {
+    hero.disabled = !!loading;
+    hero.innerText = loading ? '⏳ キャッシュ更新中...' : '🔄 キャッシュ更新（名簿・当選者・設定）';
+  }
+}
+
+function refreshAllAppCaches(options) {
+  const opts = options || {};
+  if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) return Promise.resolve(false);
+  if (isRefreshingCache) return Promise.resolve(false);
+
+  isRefreshingCache = true;
+  setCacheRefreshButtonsUi(true);
+  syncAllInputLockStates();
+
+  return callGasApi('refreshAllCaches', [])
+    .then(function(res) {
+      isRefreshingCache = false;
+      setCacheRefreshButtonsUi(false);
+      syncAllInputLockStates();
+
+      if (res && res.dashboard) {
+        applyDashboard(res.dashboard);
+      }
+
+      const memCnt = (res && typeof res.memberCount === 'number') ? res.memberCount : 0;
+      const winCnt = (res && typeof res.winnerCount === 'number') ? res.winnerCount : 0;
+      const updatedAt = (res && res.updatedAt) ? res.updatedAt : '';
+      const noteEl = document.getElementById('cache-status-note');
+      if (noteEl) {
+        noteEl.innerText = `✅ 最終キャッシュ更新：${updatedAt}（名簿 ${memCnt}件 / 当選者 ${winCnt}件・最大6時間保持）`;
+      }
+      if (!opts.silent) {
+        const prefix = opts.isBoot ? '✅ 最新化完了' : '🔄 キャッシュ更新完了';
+        showToast(`${prefix}（名簿${memCnt}件 / 当選者${winCnt}件）`);
+      }
+      if (!isAlertLocked) setTimeout(() => focusScanInput(), 50);
+      return true;
+    })
+    .catch(function(err) {
+      isRefreshingCache = false;
+      setCacheRefreshButtonsUi(false);
+      syncAllInputLockStates();
+
+      const msg = String((err && err.message) ? err.message : err);
+      // 旧バージョンのGASへ接続している場合は通常のダッシュボード読込へ自動フォールバック
+      if (msg.indexOf('未対応のアクション') !== -1) {
+        fetchDashboard(true);
+        if (!opts.silent && !opts.isBoot) {
+          showToast('⚠️ 接続先GASが旧版のため通常読込を実行しました（GAS側を更新してください）');
+        }
+        return false;
+      }
+
+      if (!opts.silent) {
+        showToast('⚠️ 最新化に失敗: ' + msg);
+      }
+      return false;
+    });
+}
+
+function triggerManualCacheRefresh() {
+  if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) {
+    showToast('🔌 先にGAS接続先URLを設定してください');
+    if (typeof openGasUrlModal === 'function') openGasUrlModal();
+    return;
+  }
+  if (isAlertLocked) {
+    notifyLockedScanAttempt();
+    return;
+  }
+  if (isSubmittingScan || isSlotInputLocked || isSpinning) {
+    showToast('⏳ 打刻・スロット演出が終わってから押してください');
+    return;
+  }
+  if (isRefreshingCache) return;
+
+  showToast('🔄 名簿・当選者・設定を最新化中...');
+  refreshAllAppCaches({ silent: false, isBoot: false });
+}
 
 // =========================================================================
 // ヘッダータイトル ＆ バージョン表記制御
@@ -145,7 +318,7 @@ function applyHeaderColor(hexColor) {
 }
 
 function syncAllInputLockStates() {
-  const blocked = isAlertLocked || isSubmittingScan || isSlotInputLocked;
+  const blocked = isAlertLocked || isSubmittingScan || isSlotInputLocked || isRefreshingCache;
   const inp = document.getElementById('scan-input');
   const sendBtn = document.getElementById('send-btn');
 
@@ -191,7 +364,7 @@ function toggleSlotPower() {
     showToast('⏳ データを読み込み中です');
     return;
   }
-  if (isSpinning || isSubmittingScan || isSlotInputLocked) {
+  if (isSpinning || isSubmittingScan || isSlotInputLocked || isRefreshingCache) {
     showToast('⏳ 打刻・演出の完了後に切り替えてください');
     return;
   }
@@ -365,7 +538,7 @@ function switchPage(page) {
 // カーソルフォーカス制御（通常時自動復帰・スクロール抑止・ロック中は完全禁止）
 // =========================================================================
 function focusScanInput(forceForManual) {
-  if (isAlertLocked || isSubmittingScan || isSlotInputLocked) return;
+  if (isAlertLocked || isSubmittingScan || isSlotInputLocked || isRefreshingCache) return;
   if (isAnyModalOpen()) return;
   if (isBusyOverlayVisible) return;
   if (window.isDropdownActive) return;
@@ -379,15 +552,24 @@ function focusScanInput(forceForManual) {
 
   el.setAttribute('inputmode', isManualKb ? 'text' : 'none');
 
-  const savedY = window.pageYOffset || document.documentElement.scrollTop || 0;
+  const inner = document.getElementById('app-scroll-inner');
+  const savedY = (screenRotationMode === 'full' && inner)
+    ? inner.scrollTop
+    : (window.pageYOffset || document.documentElement.scrollTop || 0);
+
   try {
     el.focus({ preventScroll: true });
   } catch (e) {
     el.focus();
   }
-  const afterY = window.pageYOffset || document.documentElement.scrollTop || 0;
-  if (Math.abs(afterY - savedY) > 1) {
-    window.scrollTo(0, savedY);
+
+  if (screenRotationMode === 'full' && inner) {
+    if (Math.abs(inner.scrollTop - savedY) > 1) inner.scrollTop = savedY;
+  } else {
+    const afterY = window.pageYOffset || document.documentElement.scrollTop || 0;
+    if (Math.abs(afterY - savedY) > 1) {
+      window.scrollTo(0, savedY);
+    }
   }
 }
 
@@ -421,7 +603,7 @@ function initFocusGuardListeners() {
   window.addEventListener('paste', blockWhenLocked, true);
 
   document.addEventListener('click', function(e) {
-    if (isAlertLocked || isSubmittingScan || isSlotInputLocked || isAnyModalOpen() || isBusyOverlayVisible || window.isDropdownActive || isManualKb) return;
+    if (isAlertLocked || isSubmittingScan || isSlotInputLocked || isRefreshingCache || isAnyModalOpen() || isBusyOverlayVisible || window.isDropdownActive || isManualKb) return;
     const scanPage = document.getElementById('page-scan');
     if (!scanPage || scanPage.style.display === 'none') return;
     const target = e.target;
@@ -461,7 +643,7 @@ function initScanListeners() {
       notifyLockedScanAttempt();
       return;
     }
-    if (isSubmittingScan || isSlotInputLocked) {
+    if (isSubmittingScan || isSlotInputLocked || isRefreshingCache) {
       e.preventDefault();
       inp.value = '';
       return;
@@ -485,7 +667,7 @@ function initScanListeners() {
       notifyLockedScanAttempt();
       return;
     }
-    if (isSubmittingScan || isSlotInputLocked) {
+    if (isSubmittingScan || isSlotInputLocked || isRefreshingCache) {
       clearTimeout(scanTimer);
       inp.value = '';
       return;
@@ -628,9 +810,9 @@ function submitScan(rawVal) {
     return;
   }
 
-  if (isSubmittingScan || isSlotInputLocked) {
+  if (isSubmittingScan || isSlotInputLocked || isRefreshingCache) {
     if (inp) inp.value = '';
-    showToast('⏳ 前の打刻・演出中です。完了までお待ちください');
+    showToast(isRefreshingCache ? '🔄 キャッシュ更新中です。少しお待ちください' : '⏳ 前の打刻・演出中です。完了までお待ちください');
     return;
   }
 
@@ -715,7 +897,7 @@ function submitScan(rawVal) {
         return;
       }
 
-      // スロットON時：演出中＋結果表示後2秒間すべての一括ロックを開始
+      // スロットON時：演出中＋設定された結果表示後ロック時間の一括ロックを開始
       isSlotInputLocked = true;
       syncAllInputLockStates();
       setupSequentialReelStop(res.slotResult, hasAlertNotif);
@@ -764,7 +946,7 @@ function updateRecentCard(res, hasAlertNotif) {
 }
 
 // =========================================================================
-// スロット演出（3リール順番停止＋演出ディレイ＋即停止＋2秒クールダウン）
+// スロット演出（3リール順番停止＋演出ディレイ＋即停止＋設定クールダウン）
 // =========================================================================
 function clearAllSlotTimers() {
   for (let i = 0; i < 3; i++) {
@@ -873,13 +1055,14 @@ function setupSequentialReelStop(slot, hasAlertNotif) {
     return;
   }
 
-  const delayMs = (state.settings && Number(state.settings.slotDelayMs) >= 0) ? Number(state.settings.slotDelayMs) : 0;
+  const delayMs = getConfiguredSlotDelayMs();
+  const cooldownMs = getConfiguredSlotCooldownMs();
 
   stopTimers[0] = setTimeout(() => { stopSingleReel(0); }, delayMs);
   stopTimers[1] = setTimeout(() => { stopSingleReel(1); }, delayMs + 250);
   stopTimers[2] = setTimeout(() => {
     stopSingleReel(2);
-    finalizeSlotResult(2000); // 結果表示後 2秒間ロックを維持
+    finalizeSlotResult(cooldownMs);
   }, delayMs + 500);
 }
 
@@ -901,7 +1084,8 @@ function executeImmediateFinish() {
     setReelCell(i, pendingSlotContext.targetSymbols[i]);
   }
   playTone('reelStop', activeSounds.ok || 'basic');
-  finalizeSlotResult(450); // 即停止時は0.45秒後にすぐ次の受付へ復帰
+  // 即停止タップ時は最大0.45秒（設定値が0.45秒未満なら設定値優先）ですぐ次の受付へ復帰
+  finalizeSlotResult(Math.min(450, getConfiguredSlotCooldownMs()));
 }
 
 function forceStopSlot() {
@@ -982,8 +1166,8 @@ function finalizeSlotResult(cooldownMs) {
     }, waitMs);
   }
 
-  // 結果表示後2秒間（即停止時は0.45秒）の一括ロック解除タイマー
-  const lockWait = (typeof cooldownMs === 'number' && cooldownMs >= 0) ? cooldownMs : 2000;
+  // 結果表示後の入力ロック解除タイマー（設定値：0.3〜5.0秒 / 即停止時は最大0.45秒）
+  const lockWait = (typeof cooldownMs === 'number' && cooldownMs >= 0) ? cooldownMs : getConfiguredSlotCooldownMs();
   isSlotInputLocked = true;
   syncAllInputLockStates();
 
@@ -1321,7 +1505,7 @@ function launchConfetti() {
 function startPolling() {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    if (Date.now() < pauseUntil || window.isDropdownActive || isSubmittingScan || isSlotInputLocked) return;
+    if (Date.now() < pauseUntil || window.isDropdownActive || isSubmittingScan || isSlotInputLocked || isRefreshingCache) return;
     if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) return;
     fetchDashboard(false);
   }, 5000);
@@ -1349,7 +1533,7 @@ function clearAutoRefreshPause(shouldFetchNow) {
   }
   updatePollButtonsUi();
 
-  if (shouldFetchNow && !window.isDropdownActive && !isSubmittingScan && !isSlotInputLocked) {
+  if (shouldFetchNow && !window.isDropdownActive && !isSubmittingScan && !isSlotInputLocked && !isRefreshingCache) {
     if (typeof getGasApiUrl === 'function' && getGasApiUrl()) {
       fetchDashboard(false);
     }
@@ -1357,10 +1541,7 @@ function clearAutoRefreshPause(shouldFetchNow) {
 }
 
 function pauseAutoRefreshTemporarily() {
-  const rawSec = (state.settings && Number(state.settings.pauseSeconds) > 0)
-    ? Number(state.settings.pauseSeconds)
-    : 15;
-  const sec = Math.max(1, Math.round(rawSec));
+  const sec = getConfiguredPauseSeconds();
   pauseUntil = Date.now() + sec * 1000;
   updatePollButtonsUi();
 
@@ -1407,7 +1588,8 @@ function fetchDashboard(force) {
 }
 
 function applyDashboard(data) {
-  const winY = window.scrollY;
+  const inner = document.getElementById('app-scroll-inner');
+  const winY = (screenRotationMode === 'full' && inner) ? inner.scrollTop : window.scrollY;
   const scanWrap = document.getElementById('scan-table-wrap');
   const listWrap = document.getElementById('list-table-wrap');
   const scanScrollTop = scanWrap ? scanWrap.scrollTop : 0;
@@ -1446,7 +1628,11 @@ function applyDashboard(data) {
 
   if (scanWrap) { scanWrap.scrollTop = scanScrollTop; scanWrap.scrollLeft = scanScrollLeft; }
   if (listWrap) { listWrap.scrollTop = listScrollTop; listWrap.scrollLeft = listScrollLeft; }
-  window.scrollTo(0, winY);
+  if (screenRotationMode === 'full' && inner) {
+    inner.scrollTop = winY;
+  } else {
+    window.scrollTo(0, winY);
+  }
 }
 
 function getStatusOptionsHtml(currentVal) {
@@ -1776,10 +1962,13 @@ function openSettingsModal() {
   document.getElementById('set-jackpotTarget').value = s.jackpotTarget;
   document.getElementById('set-penaltyMode').value = s.penaltyMode;
 
-  const delaySec = Math.round(((Number(s.slotDelayMs) || 0) / 1000) * 100) / 100;
+  // 時間・スピード設定3項目（秒単位）
+  const delaySec = Math.round((getConfiguredSlotDelayMs() / 1000) * 10) / 10;
+  const cooldownSec = Math.round((getConfiguredSlotCooldownMs() / 1000) * 10) / 10;
   document.getElementById('set-slotDelaySec').value = delaySec;
+  document.getElementById('set-slotCooldownSec').value = cooldownSec;
+  document.getElementById('set-pauseSeconds').value = getConfiguredPauseSeconds();
 
-  document.getElementById('set-pauseSeconds').value = s.pauseSeconds;
   document.getElementById('set-fLabel').value = s.fLabel;
   document.getElementById('set-gLabel').value = s.gLabel;
 
@@ -1821,8 +2010,10 @@ function saveSettingsFromModal() {
   }
   if (hlHex.charAt(0) !== '#') hlHex = '#' + hlHex;
 
-  const rawDelaySec = parseFloat(document.getElementById('set-slotDelaySec').value);
-  const delayMs = (!isNaN(rawDelaySec) && rawDelaySec >= 0) ? Math.round(rawDelaySec * 1000) : 0;
+  // 時間・スピード設定3項目（下限〜上限ガード適用）
+  const clampedDelaySec = clampSettingNumber(document.getElementById('set-slotDelaySec').value, 0, 5, 0);
+  const clampedCooldownSec = clampSettingNumber(document.getElementById('set-slotCooldownSec').value, 0.3, 5, 1.0);
+  const clampedPauseSec = Math.round(clampSettingNumber(document.getElementById('set-pauseSeconds').value, 5, 120, 15));
 
   const payload = {
     highlightColor: hlHex.toLowerCase(),
@@ -1848,8 +2039,9 @@ function saveSettingsFromModal() {
     fairLimit: document.getElementById('set-fairLimit').value,
     jackpotTarget: document.getElementById('set-jackpotTarget').value,
     penaltyMode: document.getElementById('set-penaltyMode').value,
-    slotDelayMs: delayMs,
-    pauseSeconds: document.getElementById('set-pauseSeconds').value,
+    slotDelayMs: Math.round(clampedDelaySec * 1000),
+    slotCooldownMs: Math.round(clampedCooldownSec * 1000),
+    pauseSeconds: clampedPauseSec,
     fLabel: document.getElementById('set-fLabel').value,
     gLabel: document.getElementById('set-gLabel').value,
     customLinks: customLinks,
@@ -2135,7 +2327,7 @@ function runResetTodayLog() {
       document.getElementById('recent-name').innerText = '待機中...';
       document.getElementById('recent-notif').innerText = '';
       document.getElementById('recent-card').className = 'recent-card';
-      showToast('✅ 本日の打刻ログを初期化しました');
+      showToast('✅ 本日の打刻ログとキャッシュを初期化しました');
     })
     .catch(function(err) { hideBusy(); alert(err.message || err); });
 }
