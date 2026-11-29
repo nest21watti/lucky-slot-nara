@@ -285,8 +285,12 @@ async function switchRegisteredApp(id) {
   updateConnButtonUi();
   renderAppRegistryList();
   if (typeof closeModal === 'function') closeModal('modal-gas-url');
-  if (typeof showToast === 'function') showToast('🔄 切替中: ' + getAppDisplayLabel(target));
-  if (typeof fetchDashboard === 'function') fetchDashboard(true);
+  if (typeof showToast === 'function') showToast('🔄 切替＆最新化中: ' + getAppDisplayLabel(target));
+  if (typeof refreshAllAppCaches === 'function') {
+    refreshAllAppCaches({ silent: false, isBoot: false });
+  } else if (typeof fetchDashboard === 'function') {
+    fetchDashboard(true);
+  }
 }
 
 function renameRegisteredApp(id) {
@@ -322,8 +326,12 @@ function removeRegisteredApp(id) {
   saveAppRegistry();
   updateConnButtonUi();
   renderAppRegistryList();
-  if (activeAppId && typeof fetchDashboard === 'function') {
-    fetchDashboard(true);
+  if (activeAppId) {
+    if (typeof refreshAllAppCaches === 'function') {
+      refreshAllAppCaches({ silent: true, isBoot: false });
+    } else if (typeof fetchDashboard === 'function') {
+      fetchDashboard(true);
+    }
   }
   if (typeof showToast === 'function') showToast('🗑️ リストから削除しました');
 }
@@ -398,7 +406,11 @@ async function saveAndTestGasUrl() {
     if (typeof showToast === 'function') showToast('✅ GASに接続しました');
     setTimeout(function() {
       if (typeof closeModal === 'function') closeModal('modal-gas-url');
-      if (typeof fetchDashboard === 'function') fetchDashboard(true);
+      if (typeof refreshAllAppCaches === 'function') {
+        refreshAllAppCaches({ silent: false, isBoot: false });
+      } else if (typeof fetchDashboard === 'function') {
+        fetchDashboard(true);
+      }
     }, 450);
   } catch (err) {
     if (msg) {
@@ -521,6 +533,7 @@ function updateCameraStatusUi() {
   panel.classList.remove('cam-fast', 'cam-busy', 'cam-locked');
 
   const locked = (typeof isAlertLocked !== 'undefined' && isAlertLocked);
+  const refreshing = (typeof isRefreshingCache !== 'undefined' && isRefreshingCache);
   const submitting = (typeof isSubmittingScan !== 'undefined' && isSubmittingScan);
   const slotBusy = (typeof isSlotInputLocked !== 'undefined' && isSlotInputLocked);
   const slotOff = (typeof isSlotFeatureEnabled === 'function' && !isSlotFeatureEnabled());
@@ -528,6 +541,9 @@ function updateCameraStatusUi() {
   if (locked) {
     panel.classList.add('cam-locked');
     label.innerText = '🔒 🚨重要通知の確認待ち';
+  } else if (refreshing) {
+    panel.classList.add('cam-busy');
+    label.innerText = '🔄 キャッシュ更新中…';
   } else if (submitting) {
     panel.classList.add('cam-busy');
     label.innerText = '⏳ 照合中…';
@@ -714,6 +730,7 @@ async function toggleQrTorch() {
 
 function isScannerInputBlocked() {
   if (typeof isAlertLocked !== 'undefined' && isAlertLocked) return true;
+  if (typeof isRefreshingCache !== 'undefined' && isRefreshingCache) return true;
   if (typeof isSubmittingScan !== 'undefined' && isSubmittingScan) return true;
   if (typeof isSlotInputLocked !== 'undefined' && isSlotInputLocked) return true;
   return false;
@@ -954,7 +971,7 @@ function extractNfcPayload(event) {
     for (let j = 0; j < records.length; j++) {
       const rec2 = records[j];
       if (!rec2 || !rec2.data) continue;
-      const txt2 = new TextDecoder('utf-8').decode(rec2.data).replace(/[\u0000-\u001F\u007F]/g, '').trim();
+      const txt2 = new TextDecoder('utf-8').decode(rec2.data).replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim();
       if (txt2) return txt2;
     }
   } catch (e) {}
