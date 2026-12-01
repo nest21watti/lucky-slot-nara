@@ -1,10 +1,10 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・一括ロック)・180°回転・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・締め作業
+// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・fixAllExistingData直接登録＆後BK
 // =========================================================================
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v1.0';  （空欄 '' のままならバージョン非表示）
+//   例：const APP_VERSION = 'v3.0';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
 const APP_VERSION = '';
 const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
@@ -13,7 +13,16 @@ const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
 const LOCAL_REEL_STYLE_KEY = 'NARA_SLOT_REEL_STYLE_FINAL_V1';
 const DEFAULT_SOUNDS = { spin: 'basic', ok: 'basic', win: 'basic', fanfare: 'basic', buzzer: 'basic' };
 
-let state = { rows: [], fList: [], gList: [], settings: null, destUrls: {}, hash: '' };
+let state = {
+  rows: [],
+  settings: null,
+  destUrls: {},
+  hash: '',
+  ssName: '',
+  pityStreak: 0,
+  firstStampDisplay: '',
+  registeredInfo: null
+};
 let activeSounds = loadLocalSounds();
 let activeReelStyle = loadLocalReelStyle();
 let currentReelSymbols = ['7', '7', '7'];
@@ -30,7 +39,7 @@ let isBusyOverlayVisible = false;
 let isSubmittingScan = false;
 let isRefreshingCache = false;
 let isSlotInputLocked = false; // スロット回転中＋結果表示後ロック時間の一括ロックフラグ
-let screenRotationMode = 'normal'; // 'normal' | 'face' | 'full'（端末一時状態：起動時は通常）
+let screenRotationMode = 'normal'; // 'normal' | 'face'（2段階切替・起動時は通常）
 window.isDropdownActive = false;
 
 // 共有AudioContext＆タイマー管理
@@ -41,6 +50,7 @@ let testSpinTimeout = null;
 let alertSoundTimer = null;
 let toastTimer = null;
 let slotCooldownTimer = null;
+let pityFlashTimer = null;
 
 // 🚨 永続フラッシュ＆完全スキャンロック（0.5秒以上間隔2回タップ解除用）
 let isAlertFlashing = false;
@@ -95,7 +105,7 @@ window.onload = function() {
 };
 
 // =========================================================================
-// 数値ガード（時間設定3項目用）
+// 数値ガード（時間設定・天井人数用）
 // =========================================================================
 function clampSettingNumber(val, minVal, maxVal, defVal) {
   const n = parseFloat(val);
@@ -121,25 +131,15 @@ function getConfiguredPauseSeconds() {
 }
 
 // =========================================================================
-// 180°画面回転切替（通常 → 対面モード → 全体180°反転 ＋ 案A 解除ボタン）
+// 画面回転切替（通常 ⇔ 対面モードの2段階）
 // =========================================================================
 function applyScreenRotationUi() {
-  document.body.classList.remove('flip-face', 'flip-full');
+  const isFace = (screenRotationMode === 'face');
+  document.body.classList.toggle('flip-face', isFace);
 
   const btn = document.getElementById('rotate-btn');
   if (btn) {
-    btn.classList.remove('mode-face', 'mode-full');
-  }
-
-  if (screenRotationMode === 'face') {
-    document.body.classList.add('flip-face');
-    if (btn) btn.classList.add('mode-face');
-  } else if (screenRotationMode === 'full') {
-    document.body.classList.add('flip-full');
-    if (btn) btn.classList.add('mode-full');
-    window.scrollTo(0, 0);
-    const inner = document.getElementById('app-scroll-inner');
-    if (inner) inner.scrollTop = 0;
+    btn.classList.toggle('mode-face', isFace);
   }
 
   if (typeof updateCameraStatusUi === 'function') {
@@ -151,24 +151,12 @@ function cycleScreenRotation() {
   if (screenRotationMode === 'normal') {
     screenRotationMode = 'face';
     applyScreenRotationUi();
-    showToast('🔁 対面モード（スロット＆直近確認のみ180°反転）');
-  } else if (screenRotationMode === 'face') {
-    screenRotationMode = 'full';
-    applyScreenRotationUi();
-    showToast('🔁 全体180°反転（右上の「🔁 回転解除」でいつでも戻せます）');
+    showToast('🔁 対面モードON（スロット・確認枠・カメラ上帯を180°反転）');
   } else {
     screenRotationMode = 'normal';
     applyScreenRotationUi();
     showToast('🔁 通常表示に戻しました');
   }
-  if (!isAlertLocked) setTimeout(() => focusScanInput(), 60);
-}
-
-function resetScreenRotation() {
-  if (screenRotationMode === 'normal') return;
-  screenRotationMode = 'normal';
-  applyScreenRotationUi();
-  showToast('🔁 通常表示に戻しました');
   if (!isAlertLocked) setTimeout(() => focusScanInput(), 60);
 }
 
@@ -390,7 +378,7 @@ function toggleSlotPower() {
 }
 
 // =========================================================================
-// ローカル設定・リール描画
+// ローカル設定・リール描画 ＆ 🎯天井リールフラッシュ制御
 // =========================================================================
 function loadLocalSounds() {
   try {
@@ -454,6 +442,32 @@ function setReelCell(idx, rawSym) {
 function renderAllReels(symbols) {
   for (let i = 0; i < 3; i++) {
     setReelCell(i, symbols[i] !== undefined ? symbols[i] : '7');
+  }
+}
+
+function startPityFlash() {
+  clearPityFlash();
+  const card = document.getElementById('slot-card');
+  if (card) card.classList.add('pity-flash');
+  for (let i = 0; i < 3; i++) {
+    const r = document.getElementById('reel-' + i);
+    if (r) r.classList.add('pity-flash-reel');
+  }
+  pityFlashTimer = setTimeout(() => {
+    clearPityFlash();
+  }, 3800);
+}
+
+function clearPityFlash() {
+  if (pityFlashTimer) {
+    clearTimeout(pityFlashTimer);
+    pityFlashTimer = null;
+  }
+  const card = document.getElementById('slot-card');
+  if (card) card.classList.remove('pity-flash');
+  for (let i = 0; i < 3; i++) {
+    const r = document.getElementById('reel-' + i);
+    if (r) r.classList.remove('pity-flash-reel');
   }
 }
 
@@ -552,24 +566,16 @@ function focusScanInput(forceForManual) {
 
   el.setAttribute('inputmode', isManualKb ? 'text' : 'none');
 
-  const inner = document.getElementById('app-scroll-inner');
-  const savedY = (screenRotationMode === 'full' && inner)
-    ? inner.scrollTop
-    : (window.pageYOffset || document.documentElement.scrollTop || 0);
-
+  const savedY = window.pageYOffset || document.documentElement.scrollTop || 0;
   try {
     el.focus({ preventScroll: true });
   } catch (e) {
     el.focus();
   }
 
-  if (screenRotationMode === 'full' && inner) {
-    if (Math.abs(inner.scrollTop - savedY) > 1) inner.scrollTop = savedY;
-  } else {
-    const afterY = window.pageYOffset || document.documentElement.scrollTop || 0;
-    if (Math.abs(afterY - savedY) > 1) {
-      window.scrollTo(0, savedY);
-    }
+  const afterY = window.pageYOffset || document.documentElement.scrollTop || 0;
+  if (Math.abs(afterY - savedY) > 1) {
+    window.scrollTo(0, savedY);
   }
 }
 
@@ -824,11 +830,14 @@ function submitScan(rawVal) {
   const now = Date.now();
   if (clean === lastScanStr && (now - lastScanTime) < 2500) {
     showToast('⚠️ 連続読み取りをブロックしました');
+    if (typeof showCameraTopError === 'function') showCameraTopError('⚠️ 連続読み取りをブロックしました', 2200);
     focusScanInput();
     return;
   }
   lastScanStr = clean;
   lastScanTime = now;
+
+  if (typeof clearCameraTopError === 'function') clearCameraTopError();
 
   isSubmittingScan = true;
   syncAllInputLockStates();
@@ -839,6 +848,8 @@ function submitScan(rawVal) {
   const slotEnabledNow = isSlotFeatureEnabled();
   if (slotEnabledNow) {
     startSlotSpin();
+  } else {
+    clearPityFlash();
   }
 
   document.getElementById('recent-card').className = 'recent-card';
@@ -857,9 +868,11 @@ function submitScan(rawVal) {
         return;
       }
       if (!res.ok) {
-        if (slotEnabledNow) stopSlotImmediate(['❌', '❌', '❌'], res.error || 'エラー');
+        const errMsg = res.error || '登録できませんでした';
+        if (slotEnabledNow) stopSlotImmediate(['❌', '❌', '❌'], errMsg);
         playTone('error');
-        showToast('⚠️ ' + (res.error || '登録できませんでした'));
+        showToast('⚠️ ' + errMsg);
+        if (typeof showCameraTopError === 'function') showCameraTopError('⚠️ ' + errMsg, 3200);
         syncAllInputLockStates();
         focusScanInput();
         return;
@@ -867,6 +880,10 @@ function submitScan(rawVal) {
 
       const hasAlertNotif = !!(res.notif && String(res.notif).indexOf('🚨') !== -1);
       updateRecentCard(res, hasAlertNotif);
+
+      if (res.isDuplicate && typeof showCameraTopError === 'function') {
+        showCameraTopError('⚠️ すでに打刻済みです（重複）', 2800);
+      }
 
       if (res.dashboard) {
         applyDashboard(res.dashboard);
@@ -876,6 +893,7 @@ function submitScan(rawVal) {
       if (!isSlotFeatureEnabled() || (res.slotResult && res.slotResult.slotDisabled)) {
         clearAllSlotTimers();
         stopSpinSoundLoop();
+        clearPityFlash();
         isSpinning = false;
         isSlotInputLocked = false;
         syncAllInputLockStates();
@@ -907,6 +925,7 @@ function submitScan(rawVal) {
       isSlotInputLocked = false;
       if (slotEnabledNow) stopSlotImmediate(['⚠️', '⚠️', '⚠️'], '通信エラー');
       playTone('error');
+      if (typeof showCameraTopError === 'function') showCameraTopError('⚠️ 通信エラー（再読取してください）', 3200);
       syncAllInputLockStates();
       alert('通信エラー: ' + (err.message || err));
       if (!isAlertLocked) focusScanInput();
@@ -946,7 +965,7 @@ function updateRecentCard(res, hasAlertNotif) {
 }
 
 // =========================================================================
-// スロット演出（3リール順番停止＋演出ディレイ＋即停止＋設定クールダウン）
+// スロット演出（3リール順番停止＋演出ディレイ＋即停止＋🎯天井フラッシュ＋設定クールダウン）
 // =========================================================================
 function clearAllSlotTimers() {
   for (let i = 0; i < 3; i++) {
@@ -1029,6 +1048,7 @@ function startSlotSpin() {
   if (isAlertLocked) return;
   clearAllSlotTimers();
   stopSpinSoundLoop();
+  clearPityFlash();
   pendingSlotContext = null;
   forceStopRequested = false;
   slotFinalized = false;
@@ -1106,6 +1126,7 @@ function forceStopSlot() {
 function stopSlotImmediate(icons, msg) {
   clearAllSlotTimers();
   stopSpinSoundLoop();
+  clearPityFlash();
   pendingSlotContext = null;
   forceStopRequested = false;
   slotFinalized = true;
@@ -1141,8 +1162,13 @@ function finalizeSlotResult(cooldownMs) {
     playedType = 'buzzer';
     playTone('buzzer');
   } else if (slot.won) {
-    document.getElementById('slot-msg').innerText = slot.logText || '🎉 当たり！';
-    if (slot.isJackpot) {
+    document.getElementById('slot-msg').innerText = slot.displayMsg || slot.logText || '🎉 当たり！';
+    if (slot.isPity) {
+      playedType = 'fanfare';
+      playTone('fanfare');
+      launchConfetti();
+      startPityFlash();
+    } else if (slot.isJackpot) {
       playedType = 'fanfare';
       playTone('fanfare');
       launchConfetti();
@@ -1588,8 +1614,7 @@ function fetchDashboard(force) {
 }
 
 function applyDashboard(data) {
-  const inner = document.getElementById('app-scroll-inner');
-  const winY = (screenRotationMode === 'full' && inner) ? inner.scrollTop : window.scrollY;
+  const winY = window.scrollY;
   const scanWrap = document.getElementById('scan-table-wrap');
   const listWrap = document.getElementById('list-table-wrap');
   const scanScrollTop = scanWrap ? scanWrap.scrollTop : 0;
@@ -1622,22 +1647,56 @@ function applyDashboard(data) {
   document.getElementById('count-pill-1').innerText = '打刻: ' + activeCount + '件';
   document.getElementById('count-pill-2').innerText = '打刻: ' + activeCount + '件';
 
+  updateFGTableHeaders();
   renderTables();
   renderDestLinks();
   renderCustomLinks();
+  renderTransferStatusNote(activeCount);
 
   if (scanWrap) { scanWrap.scrollTop = scanScrollTop; scanWrap.scrollLeft = scanScrollLeft; }
   if (listWrap) { listWrap.scrollTop = listScrollTop; listWrap.scrollLeft = listScrollLeft; }
-  if (screenRotationMode === 'full' && inner) {
-    inner.scrollTop = winY;
-  } else {
-    window.scrollTo(0, winY);
+  window.scrollTo(0, winY);
+}
+
+function updateFGTableHeaders() {
+  const fLabel = (state.settings && state.settings.fLabel) || '色違';
+  const gLabel = (state.settings && state.settings.gLabel) || 'Event';
+  ['th-f-1', 'th-f-2', 'th-f-3'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerText = 'F:' + fLabel;
+  });
+  ['th-g-1', 'th-g-2', 'th-g-3'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerText = 'G:' + gLabel;
+  });
+}
+
+function renderTransferStatusNote(activeCount) {
+  const noteEl = document.getElementById('transfer-status-note');
+  if (!noteEl) return;
+
+  const reg = state.registeredInfo;
+  if (reg && reg.registeredAt) {
+    const c = reg.counts || { d: 0, f: 0, g: 0 };
+    noteEl.className = 'transfer-status-note is-done';
+    noteEl.innerText = `✅ 登録済み（${reg.registeredAt}）｜日時: ${reg.eventDateTime || ''}｜参加:${c.d} / 表彰:${c.f} / イベント:${c.g}`;
+    noteEl.style.display = 'block';
+    return;
   }
+
+  if (activeCount > 0 && state.firstStampDisplay) {
+    noteEl.className = 'transfer-status-note';
+    noteEl.innerText = `📅 登録予定日時（1人目打刻）：${state.firstStampDisplay} ｜ 備考：${state.ssName || ''}`;
+    noteEl.style.display = 'block';
+    return;
+  }
+
+  noteEl.style.display = 'none';
 }
 
 function getStatusOptionsHtml(currentVal) {
   const f = (state.settings && state.settings.fLabel) || '色違';
-  const g = (state.settings && state.settings.gLabel) || 'Evnt';
+  const g = (state.settings && state.settings.gLabel) || 'Event';
   const opts = ['', f, g, f + '/' + g, '取消'];
   return opts.map(v => {
     const label = v === '' ? '--選択--' : v;
@@ -1682,9 +1741,9 @@ function renderTables() {
       <td class="${nCls}">${escapeHtml(r.c)}</td>
       <td${dCls}>${escapeHtml(r.d)}</td>
       <td class="td-stamping" title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, true)}</td>
-      <td>${escapeHtml(r.f)}</td>
-      <td>${escapeHtml(r.g)}</td>
-      <td>${escapeHtml(r.h)}</td>
+      <td class="td-center">${escapeHtml(r.f)}</td>
+      <td class="td-center">${escapeHtml(r.g)}</td>
+      <td class="td-center">${escapeHtml(r.h)}</td>
     </tr>`;
   });
 
@@ -1696,8 +1755,9 @@ function renderDestLinks() {
   const u = state.destUrls || {};
   const setHref = (id, url) => {
     const a = document.getElementById(id);
+    if (!a) return;
     if (url) { a.href = url; a.style.opacity = '1'; a.onclick = null; }
-    else { a.href = '#'; a.style.opacity = '0.5'; a.onclick = () => { alert('転記先シートIDが未設定です。'); return false; }; }
+    else { a.href = '#'; a.style.opacity = '0.5'; a.onclick = () => { alert('登録先シートIDが未設定です。'); return false; }; }
   };
   setHref('link-dest-d', u.d);
   setHref('link-dest-f', u.f);
@@ -1757,8 +1817,6 @@ function copyColumnData(col) {
   let list = [];
   if (col === 'D') list = (state.rows || []).filter(r => r.a !== '取消' && r.d).map(r => r.d).reverse();
   else if (col === 'E') list = (state.rows || []).filter(r => r.e).map(r => r.e).reverse();
-  else if (col === 'F') list = (state.fList || []).slice().reverse();
-  else if (col === 'G') list = (state.gList || []).slice().reverse();
 
   if (list.length === 0) {
     showToast(col + '列にコピー対象のデータがありません');
@@ -1791,7 +1849,10 @@ function openFullLogModal() {
     <td>${r.rowNum}</td><td>${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td>
     <td class="td-notif${(r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : ''}">${escapeHtml(r.c)}</td>
     <td class="${r.isRed ? 'td-red' : ''}">${escapeHtml(r.d)}</td>
-    <td title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, false)}</td><td>${escapeHtml(r.f)}</td><td>${escapeHtml(r.g)}</td><td>${escapeHtml(r.h)}</td>
+    <td title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, false)}</td>
+    <td class="td-center">${escapeHtml(r.f)}</td>
+    <td class="td-center">${escapeHtml(r.g)}</td>
+    <td class="td-center">${escapeHtml(r.h)}</td>
   </tr>`).join('');
   openModal('modal-full');
 }
@@ -1958,6 +2019,7 @@ function openSettingsModal() {
   document.getElementById('p-f-bell').value = s.fairProb.bell;
   document.getElementById('p-f-grape').value = s.fairProb.grape;
   document.getElementById('p-f-cherry').value = s.fairProb.cherry;
+  document.getElementById('set-pityCount').value = (typeof s.pityCount === 'number') ? s.pityCount : 0;
   document.getElementById('set-fairLimit').value = String(s.fairLimit);
   document.getElementById('set-jackpotTarget').value = s.jackpotTarget;
   document.getElementById('set-penaltyMode').value = s.penaltyMode;
@@ -2010,7 +2072,8 @@ function saveSettingsFromModal() {
   }
   if (hlHex.charAt(0) !== '#') hlHex = '#' + hlHex;
 
-  // 時間・スピード設定3項目（下限〜上限ガード適用）
+  // 時間・スピード設定3項目 ＆ 天井人数（下限〜上限ガード適用）
+  const clampedPityCount = Math.round(clampSettingNumber(document.getElementById('set-pityCount').value, 0, 100, 0));
   const clampedDelaySec = clampSettingNumber(document.getElementById('set-slotDelaySec').value, 0, 5, 0);
   const clampedCooldownSec = clampSettingNumber(document.getElementById('set-slotCooldownSec').value, 0.3, 5, 1.0);
   const clampedPauseSec = Math.round(clampSettingNumber(document.getElementById('set-pauseSeconds').value, 5, 120, 15));
@@ -2036,6 +2099,7 @@ function saveSettingsFromModal() {
       grape: document.getElementById('p-f-grape').value,
       cherry: document.getElementById('p-f-cherry').value
     },
+    pityCount: clampedPityCount,
     fairLimit: document.getElementById('set-fairLimit').value,
     jackpotTarget: document.getElementById('set-jackpotTarget').value,
     penaltyMode: document.getElementById('set-penaltyMode').value,
@@ -2065,7 +2129,7 @@ function saveSettingsFromModal() {
 }
 
 function confirmResetSlotHistory() {
-  if (!confirm('スロット履歴（満遍なく当選のカウント）をすべてリセットしますか？')) return;
+  if (!confirm('スロット履歴（満遍なく当選のカウント）と天井カウントをすべてリセットしますか？')) return;
   showBusy('⏳ リセット中...');
   callGasApi('resetSlotHistory', [])
     .then(function(res) { hideBusy(); showToast('✅ ' + res.message); })
@@ -2131,11 +2195,60 @@ function removeLogRow(rowNum) {
 }
 
 function runTransferAndPostBackup() {
-  if (!confirm('③ 修正後の確定データを各シート（D・F・G列）へ転記し、「修正後BK」を保存しますか？')) return;
-  showBusy('📂 各シートへ転記 ＆ 修正後BK保存中...');
-  callGasApi('executeTransferAndPostBackup', [])
-    .then(function(res) { hideBusy(); alert('✅ ' + res.message); })
-    .catch(function(err) { hideBusy(); alert('転記・BKエラー: ' + (err.message || err)); });
+  const rows = state.rows || [];
+  const fKey = (state.settings && state.settings.fLabel) || '色違';
+  const gKey = (state.settings && state.settings.gLabel) || 'Event';
+
+  const validRows = rows.filter(r => r.a !== '取消' && (r.d || r.e));
+  if (validRows.length === 0) {
+    showToast('⚠️ 登録対象の打刻データがありません');
+    return;
+  }
+
+  const cntD = validRows.length;
+  const cntF = validRows.filter(r => r.f === '⭕️' || (fKey && String(r.a || '').indexOf(fKey) !== -1)).length;
+  const cntG = validRows.filter(r => r.g === '⭕️' || (gKey && String(r.a || '').indexOf(gKey) !== -1)).length;
+  const dtDisp = state.firstStampDisplay || '現在時刻（分止め）';
+  const remarkDisp = state.ssName || '（シート名自動取得）';
+
+  const confirmMsg =
+    '③ 以下の内容で各シート（fixAllExistingData）へ直接登録し、\n' +
+    'Googleドライブへ「修正後BK」を保存しますか？\n\n' +
+    '📅 記録日時：' + dtDisp + '\n' +
+    '📝 備考（F列）：' + remarkDisp + '\n' +
+    '・参加回数：' + cntD + '件\n' +
+    '・表彰回数（' + fKey + '）：' + cntF + '件\n' +
+    '・イベント（' + gKey + '）：' + cntG + '件';
+
+  if (!confirm(confirmMsg)) return;
+
+  executeTransferRequest(false);
+}
+
+function executeTransferRequest(forceFlag) {
+  showBusy('📂 fixAllExistingData へ直接登録 ＆ 修正後BK保存中...');
+  callGasApi('executeTransferAndPostBackup', [!!forceFlag])
+    .then(function(res) {
+      hideBusy();
+      if (res && res.alreadyRegistered) {
+        const retryForce = confirm(
+          '⚠️ ' + res.message + '\n\n' +
+          'それでも強制的に再登録しますか？\n（※通常は「キャンセル」を押してください）'
+        );
+        if (retryForce) {
+          executeTransferRequest(true);
+        }
+        return;
+      }
+      if (res && res.dashboard) {
+        applyDashboard(res.dashboard);
+      }
+      alert('✅ ' + (res ? res.message : '登録が完了しました'));
+    })
+    .catch(function(err) {
+      hideBusy();
+      alert('登録・BKエラー: ' + (err.message || err));
+    });
 }
 
 function colNumToLetter(n) {
@@ -2316,18 +2429,19 @@ function saveWinnerCellUpdate(row, col, newValue, toastMsg) {
 }
 
 function runResetTodayLog() {
-  if (!confirm('⑥ 本日の打刻ログをすべて初期化します。\n①前BK・③転記＆後BK・⑤当選者整理は終わっていますか？')) return;
+  if (!confirm('⑥ 本日の打刻ログをすべて初期化します。\n①前BK・③データ登録＆後BK・⑤当選者整理は終わっていますか？')) return;
   if (!confirm('本当によろしいですか？2行目以降のデータがすべて消去されます。')) return;
   showBusy('🗑️ 打刻ログを初期化中です...');
   callGasApi('resetTodayLog', [])
     .then(function(dash) {
       hideBusy();
       clearAlertFlashState();
+      clearPityFlash();
       applyDashboard(dash);
       document.getElementById('recent-name').innerText = '待機中...';
       document.getElementById('recent-notif').innerText = '';
       document.getElementById('recent-card').className = 'recent-card';
-      showToast('✅ 本日の打刻ログとキャッシュを初期化しました');
+      showToast('✅ 本日の打刻ログ・天井カウント・キャッシュを初期化しました');
     })
     .catch(function(err) { hideBusy(); alert(err.message || err); });
 }
