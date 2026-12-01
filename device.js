@@ -1,5 +1,5 @@
 // =========================================================================
-// device.js : 複数GASアプリ切替 / GAS API通信 / カメラQR(枠内限定解析・前後切替・鏡像・WakeLock) / Web NFC
+// device.js : 複数GASアプリ切替 / GAS API通信 / カメラQR(上下2帯分離・枠内限定解析・前後切替・鏡像・WakeLock) / Web NFC
 // =========================================================================
 
 const LEGACY_GAS_URL_KEY = 'NARA_LUCKY_SLOT_GAS_URL_V1';
@@ -24,6 +24,8 @@ let qrLastCode = '';
 let qrLastTime = 0;
 let qrFacingMode = 'environment'; // 'environment'（アウト） | 'user'（イン）
 let qrWakeLock = null;
+let qrTopErrorMsg = '';
+let qrTopErrorTimer = null;
 
 // Web NFC状態
 let nfcReader = null;
@@ -482,7 +484,7 @@ function setDeviceToolsLocked(locked) {
 }
 
 // -------------------------------------------------------------------------
-// スマホカメラQR読み取り（黄色枠内限定解析・前後切替・鏡像・WakeLock）
+// スマホカメラQR読み取り（上下2帯分離・黄色枠内限定解析・前後切替・鏡像・WakeLock）
 // -------------------------------------------------------------------------
 async function initQrEngine() {
   if ('BarcodeDetector' in window) {
@@ -525,36 +527,67 @@ function getCameraFacingLabel() {
   return qrFacingMode === 'user' ? 'インカメラ' : 'アウトカメラ';
 }
 
+function showCameraTopError(msg, durationMs) {
+  qrTopErrorMsg = String(msg || '').trim();
+  clearTimeout(qrTopErrorTimer);
+  updateCameraStatusUi();
+  if (qrTopErrorMsg) {
+    qrTopErrorTimer = setTimeout(function() {
+      qrTopErrorMsg = '';
+      updateCameraStatusUi();
+    }, durationMs || 2800);
+  }
+}
+
+function clearCameraTopError() {
+  qrTopErrorMsg = '';
+  clearTimeout(qrTopErrorTimer);
+  updateCameraStatusUi();
+}
+
 function updateCameraStatusUi() {
   const panel = document.getElementById('qr-reader-panel');
+  const topBar = document.getElementById('qr-top-bar');
   const label = document.getElementById('qr-engine-label');
-  if (!panel || !label) return;
+  if (!panel) return;
 
-  panel.classList.remove('cam-fast', 'cam-busy', 'cam-locked');
+  panel.classList.remove('cam-fast', 'cam-busy', 'cam-locked', 'cam-error');
 
+  // 下帯（正位置・スタッフ操作側）：カメラ種別を表示
+  if (label) {
+    const icon = (qrFacingMode === 'user') ? '🤳 ' : '📷 ';
+    label.innerText = icon + getCameraFacingLabel();
+  }
+
+  // 上帯（対面モード時は180°反転・相手向け案内＆エラー表示）
   const locked = (typeof isAlertLocked !== 'undefined' && isAlertLocked);
   const refreshing = (typeof isRefreshingCache !== 'undefined' && isRefreshingCache);
   const submitting = (typeof isSubmittingScan !== 'undefined' && isSubmittingScan);
   const slotBusy = (typeof isSlotInputLocked !== 'undefined' && isSlotInputLocked);
   const slotOff = (typeof isSlotFeatureEnabled === 'function' && !isSlotFeatureEnabled());
 
+  if (!topBar) return;
+
   if (locked) {
     panel.classList.add('cam-locked');
-    label.innerText = '🔒 🚨重要通知の確認待ち';
+    topBar.innerText = '🔒 スタッフ確認中です（少々お待ちください）';
+  } else if (qrTopErrorMsg) {
+    panel.classList.add('cam-error');
+    topBar.innerText = qrTopErrorMsg;
   } else if (refreshing) {
     panel.classList.add('cam-busy');
-    label.innerText = '🔄 キャッシュ更新中…';
+    topBar.innerText = '🔄 データ更新中です…';
   } else if (submitting) {
     panel.classList.add('cam-busy');
-    label.innerText = '⏳ 照合中…';
+    topBar.innerText = '⏳ 照合中です…';
   } else if (slotBusy) {
     panel.classList.add('cam-busy');
-    label.innerText = '🎰 スロット抽選中…';
+    topBar.innerText = '🎰 スロット抽選中！';
   } else if (slotOff) {
     panel.classList.add('cam-fast');
-    label.innerText = '⚡ 枠内に合わせて読取（' + getCameraFacingLabel() + '）';
+    topBar.innerText = '⚡ 枠内にQRコードを合わせてください';
   } else {
-    label.innerText = '📷 枠内に合わせて読取（' + getCameraFacingLabel() + '）';
+    topBar.innerText = '📷 枠内にQRコードを合わせてください';
   }
 }
 
@@ -649,6 +682,7 @@ async function startCameraQr() {
 
   qrIsRunning = true;
   qrLastScanTick = 0;
+  clearCameraTopError();
   await requestCameraWakeLock();
 
   const panel = document.getElementById('qr-reader-panel');
@@ -684,6 +718,7 @@ function stopCameraQr() {
   qrIsRunning = false;
   qrDetectBusy = false;
   qrTorchOn = false;
+  clearCameraTopError();
   if (qrScanRafId) {
     cancelAnimationFrame(qrScanRafId);
     qrScanRafId = null;
