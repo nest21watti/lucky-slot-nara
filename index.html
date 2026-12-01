@@ -383,6 +383,43 @@ body.flip-face .qr-top-bar {
 .cache-mini-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .count-pill { font-size: 0.78rem; font-weight: 800; color: #334155; white-space: nowrap; }
 
+/* 当日打刻ログ検索バー（受付/打刻・設定/締め 両方配置） */
+.log-search-bar {
+  display: flex; align-items: center; gap: 6px;
+  background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 8px;
+  padding: 5px 8px; margin-bottom: 6px;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+.log-search-bar.is-filtering {
+  background: #fefce8; border-color: #eab308;
+}
+.log-search-icon {
+  font-size: 0.85rem; flex-shrink: 0; color: #64748b;
+}
+.log-search-input {
+  flex: 1; min-width: 0; border: none; outline: none;
+  background: transparent; font-size: 0.86rem; font-weight: 700; color: #0f172a;
+  padding: 3px 0;
+}
+.log-search-input::placeholder {
+  color: #94a3b8; font-weight: 600;
+}
+.log-search-input:disabled {
+  color: #94a3b8; cursor: not-allowed;
+}
+.log-search-count {
+  font-size: 0.74rem; font-weight: 800; color: #92400e;
+  white-space: nowrap; flex-shrink: 0;
+}
+.log-search-clear {
+  padding: 3px 8px; font-size: 0.78rem; font-weight: 900;
+  border-radius: 6px; border: 1px solid #cbd5e1;
+  background: #f1f5f9; color: #334155; cursor: pointer; flex-shrink: 0;
+}
+.log-search-bar.is-filtering .log-search-clear {
+  background: #fde047; border-color: #ca8a04; color: #713f12;
+}
+
 /* テーブル共通（縦・横の枠線あり） */
 .table-wrap {
   background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px;
@@ -459,6 +496,25 @@ select.st-sel {
 }
 .transfer-status-note.is-done {
   color: #065f46; background: #ecfdf5; border-color: #6ee7b7;
+}
+
+/* ④ 登録先シート確認下の目立つ注意枠 */
+.confirm-warning-box {
+  background: #fffbeb;
+  border: 2px solid #dc2626;
+  border-left-width: 6px;
+  border-radius: 8px;
+  padding: 9px 10px;
+  color: #7f1d1d;
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1.45;
+}
+.confirm-warning-title {
+  color: #dc2626;
+  font-size: 0.84rem;
+  font-weight: 900;
+  margin-bottom: 3px;
 }
 
 /* コピー2列＆カスタムリンク横1列＆転記先3列 */
@@ -859,11 +915,20 @@ table.winner-grid-table td.col-row-num {
         </div>
       </div>
 
-      <!-- 自動更新バー＆キャッシュ最新化＆打刻履歴（A〜H全列表示） -->
+      <!-- 自動更新バー＆キャッシュ最新化＆当日ログ検索＆打刻履歴（A〜H全列表示） -->
       <div class="status-bar">
         <button type="button" id="poll-btn-1" class="poll-btn" onclick="togglePolling()">🟢 自動更新中</button>
         <button type="button" id="cache-refresh-btn-1" class="cache-mini-btn" onclick="triggerManualCacheRefresh()">🔄 最新化</button>
         <span class="count-pill" id="count-pill-1">打刻: 0件</span>
+      </div>
+      <div class="log-search-bar" id="log-search-bar-1">
+        <span class="log-search-icon">🔍</span>
+        <input type="text" id="log-search-scan" class="log-search-input" inputmode="search" enterkeyhint="search" autocomplete="off"
+          placeholder="当日ログ検索（名前・IDの一部で絞り込み）"
+          oninput="onLogSearchInput(this.value, 'scan')"
+          onkeydown="if(event.key==='Enter'){ this.blur(); }">
+        <span id="log-search-count-1" class="log-search-count"></span>
+        <button type="button" id="log-search-clear-1" class="log-search-clear" onclick="clearLogSearch('scan')" style="display:none;">✕</button>
       </div>
       <div class="table-wrap" id="scan-table-wrap">
         <table>
@@ -884,6 +949,15 @@ table.winner-grid-table td.col-row-num {
         <button type="button" id="poll-btn-2" class="poll-btn" onclick="togglePolling()">🟢 自動更新中</button>
         <button type="button" id="cache-refresh-btn-2" class="cache-mini-btn" onclick="triggerManualCacheRefresh()">🔄 最新化</button>
         <span class="count-pill" id="count-pill-2">打刻: 0件</span>
+      </div>
+      <div class="log-search-bar" id="log-search-bar-2">
+        <span class="log-search-icon">🔍</span>
+        <input type="text" id="log-search-list" class="log-search-input" inputmode="search" enterkeyhint="search" autocomplete="off"
+          placeholder="当日ログ検索（名前・IDの一部で絞り込み）"
+          oninput="onLogSearchInput(this.value, 'list')"
+          onkeydown="if(event.key==='Enter'){ this.blur(); }">
+        <span id="log-search-count-2" class="log-search-count"></span>
+        <button type="button" id="log-search-clear-2" class="log-search-clear" onclick="clearLogSearch('list')" style="display:none;">✕</button>
       </div>
       <div class="table-wrap" id="list-table-wrap">
         <table>
@@ -936,6 +1010,10 @@ table.winner-grid-table td.col-row-num {
             <a id="link-dest-d" class="mini-btn link-btn" target="_blank" rel="noopener" href="#">🔗 参加回数</a>
             <a id="link-dest-f" class="mini-btn link-btn" target="_blank" rel="noopener" href="#">🔗 表彰回数</a>
             <a id="link-dest-g" class="mini-btn link-btn" target="_blank" rel="noopener" href="#">🔗 イベント</a>
+          </div>
+          <div class="confirm-warning-box">
+            <div class="confirm-warning-title">⚠️ 登録後の必須確認</div>
+            必ずボタンを押して各シートを表示し、内容を確認してください。訂正が必要な場合は報告をお願いします
           </div>
           <button type="button" class="action-btn btn-teal" onclick="openWinnerModal()">✏️ ⑤ 当選者管理シートを開いて編集・削除</button>
           <button type="button" class="action-btn btn-red" onclick="runResetTodayLog()">🗑️ ⑥ 本日の打刻ログを初期化</button>
@@ -1272,8 +1350,8 @@ table.winner-grid-table td.col-row-num {
   </div>
 </div>
 
-<!-- ★将来バージョンアップ時に ?v= の後ろ（例: ?v=3.1）を変えると全端末のキャッシュが自動切替されます -->
-<script src="device.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<!-- ★将来バージョンアップ時に ?v= の後ろ（例: ?v=5）を変えると全端末のキャッシュが自動切替されます -->
+<script src="device.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
