@@ -1,12 +1,12 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・fixAllExistingData直接登録＆後BK
+// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆後BK
 // =========================================================================
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v1.0';  （空欄 '' のままならバージョン非表示）
+//   例：const APP_VERSION = 'v1.1';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
-const APP_VERSION = 'v1.0';
+const APP_VERSION = 'v1.1';
 const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
 
 const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
@@ -40,6 +40,7 @@ let isSubmittingScan = false;
 let isRefreshingCache = false;
 let isSlotInputLocked = false; // スロット回転中＋結果表示後ロック時間の一括ロックフラグ
 let screenRotationMode = 'normal'; // 'normal' | 'face'（2段階切替・起動時は通常）
+let logSearchQuery = ''; // 当日打刻ログの検索キーワード
 window.isDropdownActive = false;
 
 // 共有AudioContext＆タイマー管理
@@ -549,6 +550,78 @@ function switchPage(page) {
 }
 
 // =========================================================================
+// 当日打刻ログ検索（全角/半角・大文字/小文字・ひらがな/カタカナ不問・部分一致）
+// =========================================================================
+function isLogSearchInputFocused() {
+  const act = document.activeElement;
+  return !!(act && (act.id === 'log-search-scan' || act.id === 'log-search-list'));
+}
+
+function normalizeSearchText(str) {
+  let s = String(str || '');
+  if (typeof s.normalize === 'function') {
+    s = s.normalize('NFKC');
+  } else {
+    s = s.replace(/\u3000/g, ' ').replace(/[！-～]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  }
+  // カタカナをひらがなへ統一し、小文字化
+  return s
+    .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+    .toLowerCase()
+    .trim();
+}
+
+function matchesLogSearch(row, normTokens) {
+  if (!normTokens || normTokens.length === 0) return true;
+  const haystack = normalizeSearchText([row.d, row.e, row.c, row.a, row.h].join(' '));
+  const compactHay = haystack.replace(/\s+/g, '');
+  for (let i = 0; i < normTokens.length; i++) {
+    const tk = normTokens[i];
+    if (haystack.indexOf(tk) === -1 && compactHay.indexOf(tk) === -1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function onLogSearchInput(val, source) {
+  logSearchQuery = String(val || '');
+  const otherId = (source === 'scan') ? 'log-search-list' : 'log-search-scan';
+  const otherEl = document.getElementById(otherId);
+  if (otherEl && otherEl.value !== logSearchQuery) {
+    otherEl.value = logSearchQuery;
+  }
+  renderTables();
+}
+
+function clearLogSearch(source) {
+  logSearchQuery = '';
+  const scanSearch = document.getElementById('log-search-scan');
+  const listSearch = document.getElementById('log-search-list');
+  if (scanSearch) { scanSearch.value = ''; scanSearch.blur(); }
+  if (listSearch) { listSearch.value = ''; listSearch.blur(); }
+  renderTables();
+  if (source === 'scan' && !isAlertLocked && !isManualKb) {
+    setTimeout(() => focusScanInput(), 40);
+  }
+}
+
+function updateLogSearchUi(hitCount, totalCount) {
+  const isFiltering = (normalizeSearchText(logSearchQuery) !== '');
+  const hasRawText = (logSearchQuery !== '');
+  const countText = isFiltering ? `${hitCount}/${totalCount}件` : '';
+
+  ['1', '2'].forEach(idx => {
+    const bar = document.getElementById('log-search-bar-' + idx);
+    const cnt = document.getElementById('log-search-count-' + idx);
+    const clr = document.getElementById('log-search-clear-' + idx);
+    if (bar) bar.classList.toggle('is-filtering', isFiltering);
+    if (cnt) cnt.innerText = countText;
+    if (clr) clr.style.display = hasRawText ? 'inline-block' : 'none';
+  });
+}
+
+// =========================================================================
 // カーソルフォーカス制御（通常時自動復帰・スクロール抑止・ロック中は完全禁止）
 // =========================================================================
 function focusScanInput(forceForManual) {
@@ -556,6 +629,7 @@ function focusScanInput(forceForManual) {
   if (isAnyModalOpen()) return;
   if (isBusyOverlayVisible) return;
   if (window.isDropdownActive) return;
+  if (isLogSearchInputFocused()) return;
 
   const scanPage = document.getElementById('page-scan');
   if (!scanPage || scanPage.style.display === 'none') return;
@@ -614,7 +688,7 @@ function initFocusGuardListeners() {
     if (!scanPage || scanPage.style.display === 'none') return;
     const target = e.target;
     if (!target) return;
-    if (target.closest && target.closest('input, select, option, button, textarea, a, label, #recent-card, #qr-reader-panel')) return;
+    if (target.closest && target.closest('input, select, option, button, textarea, a, label, #recent-card, #qr-reader-panel, .log-search-bar')) return;
     focusScanInput();
   });
 }
@@ -734,6 +808,10 @@ function engageAlertLock() {
   }
   if (kbBtn) kbBtn.disabled = true;
   if (sendBtn) sendBtn.disabled = true;
+  ['log-search-scan', 'log-search-list'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.disabled = true; el.blur(); }
+  });
   if (typeof setDeviceToolsLocked === 'function') setDeviceToolsLocked(true);
   if (typeof updateCameraStatusUi === 'function') updateCameraStatusUi();
 
@@ -767,6 +845,10 @@ function clearAlertFlashState() {
   }
   if (kbBtn) kbBtn.disabled = false;
   if (sendBtn) sendBtn.disabled = false;
+  ['log-search-scan', 'log-search-list'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = false;
+  });
   if (typeof setDeviceToolsLocked === 'function') setDeviceToolsLocked(false);
   syncAllInputLockStates();
 }
@@ -1718,34 +1800,46 @@ function formatColECellHtml(rawE, truncatePlain) {
 
 function renderTables() {
   const revRows = (state.rows || []).slice().reverse();
+  const normQuery = normalizeSearchText(logSearchQuery);
+  const normTokens = normQuery ? normQuery.split(/\s+/).filter(Boolean) : [];
+  const filteredRows = normTokens.length > 0
+    ? revRows.filter(r => matchesLogSearch(r, normTokens))
+    : revRows;
+
+  updateLogSearchUi(filteredRows.length, revRows.length);
+
   const hlColor = (state.settings && state.settings.highlightColor) ? state.settings.highlightColor : '#fff9b1';
   let rowsHtml = '';
 
-  revRows.forEach(r => {
-    const trCls = (r.a === '取消') ? ' class="row-canceled"' : '';
-    const dCls = r.isRed ? ' class="td-red"' : '';
-    const hasNotif = !!(r.c && r.c.trim() !== '');
-    const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
-    const stSelect = `<select class="st-sel" onfocus="window.isDropdownActive=true;" onblur="window.isDropdownActive=false; setTimeout(()=>{ if(!window.isDropdownActive && !isAlertLocked) focusScanInput(); }, 350);" onchange="window.isDropdownActive=false; onChangeStatus(${r.rowNum}, this.value)">${getStatusOptionsHtml(r.a)}</select>`;
+  if (normTokens.length > 0 && filteredRows.length === 0) {
+    rowsHtml = `<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748b; font-weight:800; white-space:normal;">「${escapeHtml(logSearchQuery.trim())}」に一致する当日ログはありません</td></tr>`;
+  } else {
+    filteredRows.forEach(r => {
+      const trCls = (r.a === '取消') ? ' class="row-canceled"' : '';
+      const dCls = r.isRed ? ' class="td-red"' : '';
+      const hasNotif = !!(r.c && r.c.trim() !== '');
+      const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
+      const stSelect = `<select class="st-sel" onfocus="window.isDropdownActive=true;" onblur="window.isDropdownActive=false; setTimeout(()=>{ if(!window.isDropdownActive && !isAlertLocked) focusScanInput(); }, 350);" onchange="window.isDropdownActive=false; onChangeStatus(${r.rowNum}, this.value)">${getStatusOptionsHtml(r.a)}</select>`;
 
-    let doneHtml = '';
-    if (hasNotif) {
-      const isConfirmed = (r.b === '確');
-      const doneStyle = isConfirmed ? ` style="background:${escapeHtml(hlColor)}; color:#0f172a; border-color:#64748b;"` : '';
-      doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}"${doneStyle} onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
-    }
+      let doneHtml = '';
+      if (hasNotif) {
+        const isConfirmed = (r.b === '確');
+        const doneStyle = isConfirmed ? ` style="background:${escapeHtml(hlColor)}; color:#0f172a; border-color:#64748b;"` : '';
+        doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}"${doneStyle} onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
+      }
 
-    rowsHtml += `<tr${trCls}>
-      <td>${stSelect}</td>
-      <td style="text-align:center;">${doneHtml}</td>
-      <td class="${nCls}">${escapeHtml(r.c)}</td>
-      <td${dCls}>${escapeHtml(r.d)}</td>
-      <td class="td-stamping" title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, true)}</td>
-      <td class="td-center">${escapeHtml(r.f)}</td>
-      <td class="td-center">${escapeHtml(r.g)}</td>
-      <td class="td-center">${escapeHtml(r.h)}</td>
-    </tr>`;
-  });
+      rowsHtml += `<tr${trCls}>
+        <td>${stSelect}</td>
+        <td style="text-align:center;">${doneHtml}</td>
+        <td class="${nCls}">${escapeHtml(r.c)}</td>
+        <td${dCls}>${escapeHtml(r.d)}</td>
+        <td class="td-stamping" title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, true)}</td>
+        <td class="td-center">${escapeHtml(r.f)}</td>
+        <td class="td-center">${escapeHtml(r.g)}</td>
+        <td class="td-center">${escapeHtml(r.h)}</td>
+      </tr>`;
+    });
+  }
 
   document.getElementById('scan-tbody').innerHTML = rowsHtml;
   document.getElementById('list-tbody').innerHTML = rowsHtml;
@@ -2437,6 +2531,11 @@ function runResetTodayLog() {
       hideBusy();
       clearAlertFlashState();
       clearPityFlash();
+      logSearchQuery = '';
+      const s1 = document.getElementById('log-search-scan');
+      const s2 = document.getElementById('log-search-list');
+      if (s1) s1.value = '';
+      if (s2) s2.value = '';
       applyDashboard(dash);
       document.getElementById('recent-name').innerText = '待機中...';
       document.getElementById('recent-notif').innerText = '';
