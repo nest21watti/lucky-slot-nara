@@ -4,9 +4,9 @@
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v3.0';  （空欄 '' のままならバージョン非表示）
+//   例：const APP_VERSION = 'v1.0';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
-const APP_VERSION = '';
+const APP_VERSION = 'v1.0';
 const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
 
 const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
