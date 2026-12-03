@@ -363,6 +363,83 @@ body.flip-face .qr-top-bar {
 }
 .recent-card.alert-flash .alert-tap-hint { display: inline-block; }
 
+/* 新規チームカラー記録パネル（確認枠のすぐ外に独立配置・対面モードでも正位置） */
+.team-color-panel {
+  display: none;
+  background: #ffffff;
+  border: 2px solid #fb923c;
+  border-radius: 10px;
+  padding: 9px 10px;
+  margin-bottom: 8px;
+  box-shadow: 0 2px 6px rgba(234, 88, 12, 0.14);
+}
+.team-color-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  margin-bottom: 7px;
+  font-size: 0.78rem; font-weight: 900; color: #9a3412;
+}
+.team-color-target {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.team-color-state {
+  font-size: 0.72rem; font-weight: 800; color: #475569; white-space: nowrap;
+}
+.team-color-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 8px;
+  align-items: stretch;
+}
+.team-btn {
+  padding: 11px 6px;
+  font-size: 0.9rem;
+  font-weight: 900;
+  border-radius: 9px;
+  border: 2px solid #94a3b8;
+  cursor: pointer;
+  color: #0f172a;
+  transition: transform 0.1s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.team-btn:active { transform: scale(0.96); }
+.team-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.team-btn.team-blue { background: #d0e8ff; border-color: #3b82f6; color: #1e3a8a; }
+.team-btn.team-red { background: #ffd6dc; border-color: #ef4444; color: #991b1b; }
+.team-btn.team-yellow { background: #fff4c2; border-color: #eab308; color: #854d0e; }
+.team-btn.team-clear {
+  padding: 11px 10px;
+  font-size: 0.78rem;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+.team-btn.is-selected {
+  box-shadow: 0 0 0 3px #0f172a;
+  border-color: #0f172a;
+}
+
+/* ② ログ管理・修正モーダル内の3色ボタン行 */
+.edit-team-row {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 6px; padding-top: 6px; border-top: 1px dashed #cbd5e1;
+}
+.edit-team-label {
+  font-size: 0.74rem; font-weight: 800; color: #475569; margin-right: 2px;
+}
+.edit-team-btn {
+  padding: 5px 9px; font-size: 0.76rem; font-weight: 900;
+  border-radius: 7px; border: 1.5px solid #94a3b8; cursor: pointer;
+  color: #0f172a; white-space: nowrap;
+}
+.edit-team-btn.team-blue { background: #d0e8ff; border-color: #3b82f6; color: #1e3a8a; }
+.edit-team-btn.team-red { background: #ffd6dc; border-color: #ef4444; color: #991b1b; }
+.edit-team-btn.team-yellow { background: #fff4c2; border-color: #eab308; color: #854d0e; }
+.edit-team-btn.team-clear { background: #f8fafc; border-color: #cbd5e1; color: #475569; }
+.edit-team-btn.is-selected {
+  box-shadow: 0 0 0 2px #0f172a;
+  border-color: #0f172a;
+}
+
 /* 自動更新バー ＆ キャッシュ最新化ミニボタン */
 .status-bar {
   display: flex; justify-content: space-between; align-items: center;
@@ -527,12 +604,6 @@ select.st-sel {
   text-decoration: none; display: flex; align-items: center; justify-content: center;
 }
 .mini-btn.link-btn { background: #ecfdf5; color: #065f46; border-color: #6ee7b7; }
-.custom-links-wrap {
-  margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1;
-}
-.custom-links-label {
-  font-size: 0.74rem; font-weight: 800; color: #475569; margin-bottom: 5px;
-}
 .custom-links-row { display: grid; gap: 6px; }
 .custom-link-btn {
   padding: 9px 4px; font-size: 0.8rem; font-weight: 800;
@@ -915,6 +986,20 @@ table.winner-grid-table td.col-row-num {
         </div>
       </div>
 
+      <!-- 新規（🚨リスト無）専用：チームカラー記録パネル（確認枠のすぐ外・🚨ロック中でも操作可・対面時も正位置） -->
+      <div id="team-color-panel" class="team-color-panel">
+        <div class="team-color-head">
+          <span id="team-color-target" class="team-color-target">🎨 新規チームカラー記録（D列背景色）</span>
+          <span id="team-color-state" class="team-color-state">未設定</span>
+        </div>
+        <div class="team-color-btns">
+          <button type="button" id="tbtn-blue" class="team-btn team-blue" onclick="selectRecentTeamColor('blue')">🟦 青</button>
+          <button type="button" id="tbtn-red" class="team-btn team-red" onclick="selectRecentTeamColor('red')">🟥 赤</button>
+          <button type="button" id="tbtn-yellow" class="team-btn team-yellow" onclick="selectRecentTeamColor('yellow')">🟨 黄</button>
+          <button type="button" id="tbtn-clear" class="team-btn team-clear" onclick="selectRecentTeamColor('clear')">⬜ 解除</button>
+        </div>
+      </div>
+
       <!-- 自動更新バー＆キャッシュ最新化＆当日ログ検索＆打刻履歴（A〜H全列表示） -->
       <div class="status-bar">
         <button type="button" id="poll-btn-1" class="poll-btn" onclick="togglePolling()">🟢 自動更新中</button>
@@ -971,6 +1056,12 @@ table.winner-grid-table td.col-row-num {
         </table>
       </div>
 
+      <!-- 🔗 外部ツール・リンク（打刻ログ表のすぐ下・データ参照カードの上へ配置／URL未登録時は非表示） -->
+      <div id="custom-links-area" class="section-card" style="display:none;">
+        <div class="section-title">🔗 外部ツール・リンク（設定シートで編集可）</div>
+        <div id="custom-links-row" class="custom-links-row"></div>
+      </div>
+
       <!-- 1. 📊 データ参照・各種設定 -->
       <div class="section-card">
         <div class="section-title">📊 データ参照・各種設定</div>
@@ -984,16 +1075,12 @@ table.winner-grid-table td.col-row-num {
         <div id="cache-status-note" class="cache-status-note">※ 名簿・当選者・設定は起動時に自動最新化され、最大6時間キャッシュで高速動作します。</div>
       </div>
 
-      <!-- 2. 📋 列データ簡単コピー（D・E列） ＋ 🔗 外部ツール・リンク -->
+      <!-- 2. 📋 列データ簡単コピー（D・E列） -->
       <div class="section-card">
         <div class="section-title">📋 列データ簡単コピー（他スプレッドシート貼付用）</div>
         <div class="grid-2">
           <button type="button" class="mini-btn" onclick="copyColumnData('D')">D列コピー</button>
           <button type="button" class="mini-btn" onclick="copyColumnData('E')">E列コピー</button>
-        </div>
-        <div id="custom-links-area" class="custom-links-wrap" style="display:none;">
-          <div class="custom-links-label">🔗 外部ツール・リンク（設定シートで編集可）</div>
-          <div id="custom-links-row" class="custom-links-row"></div>
         </div>
       </div>
 
@@ -1325,7 +1412,7 @@ table.winner-grid-table td.col-row-num {
   <div id="modal-log-edit" class="modal-bg">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>🛠️ ② ログ管理・修正（E列書き換え / 行削除）</h3>
+        <h3>🛠️ ② ログ管理・修正（E列書き換え / チーム色 / 行削除）</h3>
         <button type="button" class="close-x" onclick="closeModal('modal-log-edit')">閉じる</button>
       </div>
       <div id="log-edit-list" class="modal-scroll-body" style="display:flex; flex-direction:column; gap:8px;"></div>
@@ -1350,8 +1437,8 @@ table.winner-grid-table td.col-row-num {
   </div>
 </div>
 
-<!-- ★将来バージョンアップ時に ?v= の後ろ（例: ?v=5）を変えると全端末のキャッシュが自動切替されます -->
+<!-- ★将来バージョンアップ時に ?v= の後ろを変えると全端末のキャッシュが自動切替されます -->
 <script src="device.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
