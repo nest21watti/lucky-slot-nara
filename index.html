@@ -418,7 +418,35 @@ body.flip-face .qr-top-bar {
   border-color: #0f172a;
 }
 
-/* ② ログ管理・修正モーダル内の3色ボタン行 */
+/* ② ログ管理・修正モーダル内のカード＆3色ボタン行 */
+.edit-log-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px;
+  background: #f8fafc;
+}
+.edit-log-card.is-unreg {
+  border-left: 5px solid #dc2626;
+}
+.edit-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 0.78rem; font-weight: 800; margin-bottom: 4px;
+}
+.edit-card-title {
+  min-width: 0; word-break: break-word;
+}
+.edit-color-missing-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+  font-size: 0.7rem;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .edit-team-row {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   margin-top: 6px; padding-top: 6px; border-top: 1px dashed #cbd5e1;
@@ -535,7 +563,7 @@ select.st-sel {
   border-radius: 6px; border: 1px solid #94a3b8;
   background: #f1f5f9; color: #334155; cursor: pointer;
 }
-.done-btn.ok { background: #fde047; color: #713f12; border-color: #ca8a04; }
+.done-btn.ok { background: #16a34a; color: #ffffff; border-color: #15803d; }
 
 /* セクションカード（設定 / 締めページ） */
 .section-card {
@@ -986,7 +1014,7 @@ table.winner-grid-table td.col-row-num {
         </div>
       </div>
 
-      <!-- 新規（🚨リスト無）専用：チームカラー記録パネル（確認枠のすぐ外・🚨ロック中でも操作可・対面時も正位置） -->
+      <!-- 新規（未登録）専用：チームカラー記録パネル（確認枠のすぐ外・🚨ロック中でも操作可・対面時も正位置） -->
       <div id="team-color-panel" class="team-color-panel">
         <div class="team-color-head">
           <span id="team-color-target" class="team-color-target">🎨 新規チームカラー記録（D列背景色）</span>
@@ -1207,7 +1235,7 @@ table.winner-grid-table td.col-row-num {
           <div class="color-pick-row">
             <input type="color" id="set-hl-picker" value="#fff9b1" oninput="syncColorInputs('picker')">
             <input type="text" id="set-hl-hex" value="#fff9b1" maxlength="7" placeholder="#fff9b1" oninput="syncColorInputs('hex')">
-            <div id="set-hl-preview" class="color-preview-chip" style="background:#fff9b1;">✅ 確 ＆ ヘッダー色</div>
+            <div id="set-hl-preview" class="color-preview-chip" style="background:#fff9b1;">✅ 当選者シート ＆ ヘッダー色</div>
           </div>
         </div>
 
@@ -1439,6 +1467,6 @@ table.winner-grid-table td.col-row-num {
 
 <!-- ★将来バージョンアップ時に ?v= の後ろを変えると全端末のキャッシュが自動切替されます -->
 <script src="device.js?v=4"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
