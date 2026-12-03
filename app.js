@@ -1,5 +1,5 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面・紙吹雪反転対応)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・新規チームカラー記録(D列＆転記先A〜F列)・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆後BK
+// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面・紙吹雪反転対応)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・確ボタン緑固定・E列リンク化・サウンド・🚨ロック・新規チームカラー記録(D列＆転記先A〜F列)・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆後BK
 // =========================================================================
 
 // =========================================================================
@@ -57,7 +57,7 @@ let screenRotationMode = 'normal'; // 'normal' | 'face'（2段階切替・起動
 let logSearchQuery = ''; // 当日打刻ログの検索キーワード
 window.isDropdownActive = false;
 
-// 新規（🚨リスト無）チームカラー記録パネル用
+// 新規（未登録）チームカラー記録パネル用
 let recentTeamRowNum = null;
 let recentTeamName = '';
 let recentTeamColorKey = 'clear';
@@ -1977,7 +1977,6 @@ function renderTables() {
 
   updateLogSearchUi(filteredRows.length, revRows.length);
 
-  const hlColor = (state.settings && state.settings.highlightColor) ? state.settings.highlightColor : '#fff9b1';
   let rowsHtml = '';
 
   if (normTokens.length > 0 && filteredRows.length === 0) {
@@ -1991,11 +1990,11 @@ function renderTables() {
       const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
       const stSelect = `<select class="st-sel" onfocus="window.isDropdownActive=true;" onblur="window.isDropdownActive=false; setTimeout(()=>{ if(!window.isDropdownActive && !isAlertLocked) focusScanInput(); }, 350);" onchange="window.isDropdownActive=false; onChangeStatus(${r.rowNum}, this.value)">${getStatusOptionsHtml(r.a)}</select>`;
 
+      // 「確」ボタンはチームカラーとの誤認防止のため緑（.done-btn.ok）で固定
       let doneHtml = '';
       if (hasNotif) {
         const isConfirmed = (r.b === '確');
-        const doneStyle = isConfirmed ? ` style="background:${escapeHtml(hlColor)}; color:#0f172a; border-color:#64748b;"` : '';
-        doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}"${doneStyle} onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
+        doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}" onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
       }
 
       rowsHtml += `<tr${trCls}>
@@ -2421,9 +2420,19 @@ function openLogEditModal() {
     wrap.innerHTML = '<div style="text-align:center; color:#64748b; padding:20px;">打刻データがありません</div>';
   } else {
     wrap.innerHTML = rev.map(r => {
+      const isCanceled = (r.a === '取消');
+      const isUnregActive = (!isCanceled && !!r.isRed);
       const teamKey = getTeamKeyFromBg(r.bgColor);
-      const cardBg = (r.bgColor && r.a !== '取消') ? r.bgColor : (r.isRed ? '#fff1f2' : '#f8fafc');
-      const teamRowHtml = (r.a === '取消') ? '' : `
+      const hasColor = (!isCanceled && !!r.bgColor);
+      const cardCls = 'edit-log-card' + (isUnregActive ? ' is-unreg' : '');
+      const cardBgStyle = hasColor ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
+      const missingBadgeHtml = (isUnregActive && !hasColor)
+        ? '<span class="edit-color-missing-badge">⚠️色未選択</span>'
+        : '';
+
+      // チーム色ボタンは未登録行のみ表示（登録済み行には非表示／万が一色が付いている場合のみ解除可能に表示）
+      const showTeamButtons = !isCanceled && (r.isRed || !!r.bgColor);
+      const teamRowHtml = !showTeamButtons ? '' : `
         <div class="edit-team-row">
           <span class="edit-team-label">🎨 チーム色：</span>
           <button type="button" class="edit-team-btn team-blue${teamKey === 'blue' ? ' is-selected' : ''}" onclick="setEditRowTeamColor(${r.rowNum}, 'blue')">🟦 青</button>
@@ -2433,9 +2442,10 @@ function openLogEditModal() {
         </div>`;
 
       return `
-      <div style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; background:${escapeHtml(cardBg)};">
-        <div style="font-size:0.78rem; font-weight:800; margin-bottom:4px;">
-          行${r.rowNum}：<span class="${r.isRed ? 'td-red' : ''}">${escapeHtml(r.d)}</span>
+      <div class="${cardCls}"${cardBgStyle}>
+        <div class="edit-card-head">
+          <div class="edit-card-title">行${r.rowNum}：<span class="${r.isRed ? 'td-red' : ''}">${escapeHtml(r.d)}</span></div>
+          ${missingBadgeHtml}
         </div>
         <div style="display:flex; gap:5px;">
           <input type="text" id="edit-e-${r.rowNum}" value="${escapeHtml(r.e)}" style="flex:1; padding:6px; font-size:0.82rem; border:1px solid #94a3b8; border-radius:6px; background:#ffffff;">
