@@ -1,17 +1,31 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆後BK
+// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面・紙吹雪反転対応)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・E列リンク化・サウンド・🚨ロック・新規チームカラー記録(D列＆転記先A〜F列)・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆後BK
 // =========================================================================
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v1.1';  （空欄 '' のままならバージョン非表示）
+//   例：const APP_VERSION = 'v1.2';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
-const APP_VERSION = 'v1.1';
+const APP_VERSION = 'v1.2';
 const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
 
 const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
 const LOCAL_REEL_STYLE_KEY = 'NARA_SLOT_REEL_STYLE_FINAL_V1';
 const DEFAULT_SOUNDS = { spin: 'basic', ok: 'basic', win: 'basic', fanfare: 'basic', buzzer: 'basic' };
+
+// 新規チームカラー記録用パステル背景色（Code.gs と完全一致）
+const TEAM_COLOR_HEX = {
+  blue: '#d0e8ff',
+  red: '#ffd6dc',
+  yellow: '#fff4c2',
+  clear: ''
+};
+const TEAM_COLOR_LABELS = {
+  blue: '🟦 青（Blue）',
+  red: '🟥 赤（Red）',
+  yellow: '🟨 黄（Yellow）',
+  clear: '未設定'
+};
 
 let state = {
   rows: [],
@@ -42,6 +56,12 @@ let isSlotInputLocked = false; // スロット回転中＋結果表示後ロッ�
 let screenRotationMode = 'normal'; // 'normal' | 'face'（2段階切替・起動時は通常）
 let logSearchQuery = ''; // 当日打刻ログの検索キーワード
 window.isDropdownActive = false;
+
+// 新規（🚨リスト無）チームカラー記録パネル用
+let recentTeamRowNum = null;
+let recentTeamName = '';
+let recentTeamColorKey = 'clear';
+let isUpdatingTeamColor = false;
 
 // 共有AudioContext＆タイマー管理
 let sharedAudioCtx = null;
@@ -88,6 +108,7 @@ window.onload = function() {
   renderSlotPowerState();
   applyScreenRotationUi();
   updatePollButtonsUi();
+  hideRecentTeamColorPanel();
 
   const initialName = (typeof getActiveAppDisplayName === 'function' && getActiveAppDisplayName())
     ? getActiveAppDisplayName()
@@ -129,6 +150,138 @@ function getConfiguredSlotCooldownMs() {
 function getConfiguredPauseSeconds() {
   if (!state.settings) return 15;
   return Math.round(clampSettingNumber(state.settings.pauseSeconds, 5, 120, 15));
+}
+
+// =========================================================================
+// 新規チームカラー記録ヘルパー（打刻直後パネル ＆ ②ログ修正モーダル共通）
+// =========================================================================
+function getTeamKeyFromBg(bgColor) {
+  const s = String(bgColor || '').trim().toLowerCase();
+  if (s === TEAM_COLOR_HEX.blue) return 'blue';
+  if (s === TEAM_COLOR_HEX.red) return 'red';
+  if (s === TEAM_COLOR_HEX.yellow) return 'yellow';
+  return 'clear';
+}
+
+function renderRecentTeamColorPanel() {
+  const panel = document.getElementById('team-color-panel');
+  if (!panel) return;
+
+  if (!recentTeamRowNum) {
+    panel.style.display = 'none';
+    return;
+  }
+
+  panel.style.display = 'block';
+  const targetEl = document.getElementById('team-color-target');
+  const stateEl = document.getElementById('team-color-state');
+  if (targetEl) {
+    targetEl.innerText = `🎨 新規チーム色（${recentTeamName || ('行' + recentTeamRowNum)}）`;
+  }
+  if (stateEl) {
+    stateEl.innerText = isUpdatingTeamColor ? '⏳ 保存中...' : (TEAM_COLOR_LABELS[recentTeamColorKey] || '未設定');
+  }
+
+  ['blue', 'red', 'yellow', 'clear'].forEach(key => {
+    const btn = document.getElementById('tbtn-' + key);
+    if (!btn) return;
+    btn.disabled = !!isUpdatingTeamColor;
+    const selected = (key !== 'clear' && recentTeamColorKey === key);
+    btn.classList.toggle('is-selected', selected);
+  });
+}
+
+function showRecentTeamColorPanel(rowNum, formattedName, colorKey) {
+  recentTeamRowNum = Number(rowNum) || null;
+  recentTeamName = String(formattedName || '');
+  recentTeamColorKey = colorKey || 'clear';
+  isUpdatingTeamColor = false;
+  renderRecentTeamColorPanel();
+}
+
+function hideRecentTeamColorPanel() {
+  recentTeamRowNum = null;
+  recentTeamName = '';
+  recentTeamColorKey = 'clear';
+  isUpdatingTeamColor = false;
+  renderRecentTeamColorPanel();
+}
+
+function syncRecentTeamPanelWithRows(rows) {
+  if (!recentTeamRowNum) return;
+  const list = Array.isArray(rows) ? rows : [];
+  const matched = list.find(r => Number(r.rowNum) === Number(recentTeamRowNum));
+  if (!matched || matched.a === '取消' || !matched.isRed) {
+    hideRecentTeamColorPanel();
+    return;
+  }
+  recentTeamName = matched.d || recentTeamName;
+  if (!isUpdatingTeamColor) {
+    recentTeamColorKey = getTeamKeyFromBg(matched.bgColor);
+  }
+  renderRecentTeamColorPanel();
+}
+
+function selectRecentTeamColor(teamKey) {
+  if (!recentTeamRowNum) return;
+  if (isUpdatingTeamColor || isSubmittingScan) return;
+
+  const targetRow = recentTeamRowNum;
+  const prevKey = recentTeamColorKey;
+  recentTeamColorKey = teamKey;
+  isUpdatingTeamColor = true;
+  renderRecentTeamColorPanel();
+  pauseAutoRefreshTemporarily();
+
+  callGasApi('setRowTeamColor', [targetRow, teamKey])
+    .then(function(dash) {
+      isUpdatingTeamColor = false;
+      if (dash) {
+        applyDashboard(dash);
+      } else {
+        renderRecentTeamColorPanel();
+      }
+      const msg = (teamKey === 'clear')
+        ? '⬜ D列のチーム色を解除しました'
+        : `✅ チーム色を記録しました（${TEAM_COLOR_LABELS[teamKey]}）`;
+      showToast(msg);
+      if (!isAlertLocked) setTimeout(() => focusScanInput(), 50);
+    })
+    .catch(function(err) {
+      isUpdatingTeamColor = false;
+      recentTeamColorKey = prevKey;
+      renderRecentTeamColorPanel();
+      const msg = String((err && err.message) ? err.message : err);
+      if (msg.indexOf('未対応のアクション') !== -1) {
+        alert('接続先のGASが旧バージョンのため、チーム色記録に未対応です。\nGAS側の「コード.gs」をv1.2へ更新し、新バージョンでデプロイしてください。');
+      } else {
+        showToast('⚠️ チーム色の記録に失敗: ' + msg);
+      }
+    });
+}
+
+function setEditRowTeamColor(rowNum, teamKey) {
+  pauseAutoRefreshTemporarily();
+  showBusy('🎨 チーム色を更新中です...');
+  callGasApi('setRowTeamColor', [rowNum, teamKey])
+    .then(function(dash) {
+      hideBusy();
+      applyDashboard(dash);
+      openLogEditModal();
+      const msg = (teamKey === 'clear')
+        ? `⬜ 行${rowNum}のチーム色を解除しました`
+        : `✅ 行${rowNum}に ${TEAM_COLOR_LABELS[teamKey]} を記録しました`;
+      showToast(msg);
+    })
+    .catch(function(err) {
+      hideBusy();
+      const msg = String((err && err.message) ? err.message : err);
+      if (msg.indexOf('未対応のアクション') !== -1) {
+        alert('接続先のGASが旧バージョンのため、チーム色記録に未対応です。\nGAS側の「コード.gs」をv1.2へ更新し、新バージョンでデプロイしてください。');
+      } else {
+        alert(msg);
+      }
+    });
 }
 
 // =========================================================================
@@ -688,7 +841,7 @@ function initFocusGuardListeners() {
     if (!scanPage || scanPage.style.display === 'none') return;
     const target = e.target;
     if (!target) return;
-    if (target.closest && target.closest('input, select, option, button, textarea, a, label, #recent-card, #qr-reader-panel, .log-search-bar')) return;
+    if (target.closest && target.closest('input, select, option, button, textarea, a, label, #recent-card, #team-color-panel, #qr-reader-panel, .log-search-bar')) return;
     focusScanInput();
   });
 }
@@ -921,6 +1074,9 @@ function submitScan(rawVal) {
 
   if (typeof clearCameraTopError === 'function') clearCameraTopError();
 
+  // 次のスキャン開始時は前の新規3色パネルを一旦閉じて誤爆防止
+  hideRecentTeamColorPanel();
+
   isSubmittingScan = true;
   syncAllInputLockStates();
 
@@ -1026,7 +1182,16 @@ function updateRecentCard(res, hasAlertNotif) {
   if (res.isDuplicate) {
     card.className = 'recent-card dup';
     notifEl.innerText = '⚠️重複（再来場）';
+    hideRecentTeamColorPanel();
     return;
+  }
+
+  // 名簿未登録（新規）のときだけ確認枠の外に3色ボタンを表示
+  const isUnregistered = (!res.isFound && res.rowNum);
+  if (isUnregistered) {
+    showRecentTeamColorPanel(res.rowNum, res.formattedName, 'clear');
+  } else {
+    hideRecentTeamColorPanel();
   }
 
   if (hasAlertNotif) {
@@ -1575,21 +1740,24 @@ function playTone(type, overrideStyle) {
   } catch (e) {}
 }
 
+// 紙吹雪演出（対面モード時は相手目線で上から下へ自然に舞い落ちる向きに自動反転）
 function launchConfetti() {
   const canvas = document.getElementById('confetti-canvas');
   const ctx = canvas.getContext('2d');
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
+  const isFace = (screenRotationMode === 'face');
   const pieces = [];
   const colors = ['#f43f5e', '#f59e0b', '#10b981', '#3b82f6', '#a855f7', '#facc15'];
   for (let i = 0; i < 90; i++) {
+    const speedY = 3 + Math.random() * 5;
     pieces.push({
       x: Math.random() * canvas.width,
-      y: -20 - Math.random() * 200,
+      y: isFace ? (canvas.height + 20 + Math.random() * 200) : (-20 - Math.random() * 200),
       w: 8 + Math.random() * 6,
       h: 6 + Math.random() * 6,
       vx: (Math.random() - 0.5) * 4,
-      vy: 3 + Math.random() * 5,
+      vy: isFace ? -speedY : speedY,
       c: colors[i % colors.length]
     });
   }
@@ -1613,7 +1781,7 @@ function launchConfetti() {
 function startPolling() {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    if (Date.now() < pauseUntil || window.isDropdownActive || isSubmittingScan || isSlotInputLocked || isRefreshingCache) return;
+    if (Date.now() < pauseUntil || window.isDropdownActive || isSubmittingScan || isSlotInputLocked || isRefreshingCache || isUpdatingTeamColor) return;
     if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) return;
     fetchDashboard(false);
   }, 5000);
@@ -1641,7 +1809,7 @@ function clearAutoRefreshPause(shouldFetchNow) {
   }
   updatePollButtonsUi();
 
-  if (shouldFetchNow && !window.isDropdownActive && !isSubmittingScan && !isSlotInputLocked && !isRefreshingCache) {
+  if (shouldFetchNow && !window.isDropdownActive && !isSubmittingScan && !isSlotInputLocked && !isRefreshingCache && !isUpdatingTeamColor) {
     if (typeof getGasApiUrl === 'function' && getGasApiUrl()) {
       fetchDashboard(false);
     }
@@ -1734,6 +1902,7 @@ function applyDashboard(data) {
   renderDestLinks();
   renderCustomLinks();
   renderTransferStatusNote(activeCount);
+  syncRecentTeamPanelWithRows(data.rows);
 
   if (scanWrap) { scanWrap.scrollTop = scanScrollTop; scanWrap.scrollLeft = scanScrollLeft; }
   if (listWrap) { listWrap.scrollTop = listScrollTop; listWrap.scrollLeft = listScrollLeft; }
@@ -1817,6 +1986,7 @@ function renderTables() {
     filteredRows.forEach(r => {
       const trCls = (r.a === '取消') ? ' class="row-canceled"' : '';
       const dCls = r.isRed ? ' class="td-red"' : '';
+      const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
       const hasNotif = !!(r.c && r.c.trim() !== '');
       const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
       const stSelect = `<select class="st-sel" onfocus="window.isDropdownActive=true;" onblur="window.isDropdownActive=false; setTimeout(()=>{ if(!window.isDropdownActive && !isAlertLocked) focusScanInput(); }, 350);" onchange="window.isDropdownActive=false; onChangeStatus(${r.rowNum}, this.value)">${getStatusOptionsHtml(r.a)}</select>`;
@@ -1832,7 +2002,7 @@ function renderTables() {
         <td>${stSelect}</td>
         <td style="text-align:center;">${doneHtml}</td>
         <td class="${nCls}">${escapeHtml(r.c)}</td>
-        <td${dCls}>${escapeHtml(r.d)}</td>
+        <td${dCls}${dBgStyle}>${escapeHtml(r.d)}</td>
         <td class="td-stamping" title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, true)}</td>
         <td class="td-center">${escapeHtml(r.f)}</td>
         <td class="td-center">${escapeHtml(r.g)}</td>
@@ -1939,15 +2109,18 @@ function fallbackCopyCol(text, col, len) {
 // =========================================================================
 function openFullLogModal() {
   const rev = (state.rows || []).slice().reverse();
-  document.getElementById('full-tbody').innerHTML = rev.map(r => `<tr>
-    <td>${r.rowNum}</td><td>${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td>
-    <td class="td-notif${(r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : ''}">${escapeHtml(r.c)}</td>
-    <td class="${r.isRed ? 'td-red' : ''}">${escapeHtml(r.d)}</td>
-    <td title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, false)}</td>
-    <td class="td-center">${escapeHtml(r.f)}</td>
-    <td class="td-center">${escapeHtml(r.g)}</td>
-    <td class="td-center">${escapeHtml(r.h)}</td>
-  </tr>`).join('');
+  document.getElementById('full-tbody').innerHTML = rev.map(r => {
+    const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
+    return `<tr>
+      <td>${r.rowNum}</td><td>${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td>
+      <td class="td-notif${(r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : ''}">${escapeHtml(r.c)}</td>
+      <td class="${r.isRed ? 'td-red' : ''}"${dBgStyle}>${escapeHtml(r.d)}</td>
+      <td title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, false)}</td>
+      <td class="td-center">${escapeHtml(r.f)}</td>
+      <td class="td-center">${escapeHtml(r.g)}</td>
+      <td class="td-center">${escapeHtml(r.h)}</td>
+    </tr>`;
+  }).join('');
   openModal('modal-full');
 }
 
@@ -2247,17 +2420,31 @@ function openLogEditModal() {
   if (rev.length === 0) {
     wrap.innerHTML = '<div style="text-align:center; color:#64748b; padding:20px;">打刻データがありません</div>';
   } else {
-    wrap.innerHTML = rev.map(r => `
-      <div style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; background:${r.isRed ? '#fff1f2' : '#f8fafc'};">
+    wrap.innerHTML = rev.map(r => {
+      const teamKey = getTeamKeyFromBg(r.bgColor);
+      const cardBg = (r.bgColor && r.a !== '取消') ? r.bgColor : (r.isRed ? '#fff1f2' : '#f8fafc');
+      const teamRowHtml = (r.a === '取消') ? '' : `
+        <div class="edit-team-row">
+          <span class="edit-team-label">🎨 チーム色：</span>
+          <button type="button" class="edit-team-btn team-blue${teamKey === 'blue' ? ' is-selected' : ''}" onclick="setEditRowTeamColor(${r.rowNum}, 'blue')">🟦 青</button>
+          <button type="button" class="edit-team-btn team-red${teamKey === 'red' ? ' is-selected' : ''}" onclick="setEditRowTeamColor(${r.rowNum}, 'red')">🟥 赤</button>
+          <button type="button" class="edit-team-btn team-yellow${teamKey === 'yellow' ? ' is-selected' : ''}" onclick="setEditRowTeamColor(${r.rowNum}, 'yellow')">🟨 黄</button>
+          <button type="button" class="edit-team-btn team-clear" onclick="setEditRowTeamColor(${r.rowNum}, 'clear')">⬜ 解除</button>
+        </div>`;
+
+      return `
+      <div style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; background:${escapeHtml(cardBg)};">
         <div style="font-size:0.78rem; font-weight:800; margin-bottom:4px;">
           行${r.rowNum}：<span class="${r.isRed ? 'td-red' : ''}">${escapeHtml(r.d)}</span>
         </div>
         <div style="display:flex; gap:5px;">
-          <input type="text" id="edit-e-${r.rowNum}" value="${escapeHtml(r.e)}" style="flex:1; padding:6px; font-size:0.82rem; border:1px solid #94a3b8; border-radius:6px;">
+          <input type="text" id="edit-e-${r.rowNum}" value="${escapeHtml(r.e)}" style="flex:1; padding:6px; font-size:0.82rem; border:1px solid #94a3b8; border-radius:6px; background:#ffffff;">
           <button type="button" class="mini-btn" onclick="saveEditedRow(${r.rowNum})">修正</button>
           <button type="button" class="mini-btn" style="background:#fee2e2; color:#dc2626; border-color:#fca5a5;" onclick="removeLogRow(${r.rowNum})">削除</button>
         </div>
-      </div>`).join('');
+        ${teamRowHtml}
+      </div>`;
+    }).join('');
   }
   openModal('modal-log-edit');
 }
@@ -2300,17 +2487,19 @@ function runTransferAndPostBackup() {
   }
 
   const cntD = validRows.length;
+  const cntColored = validRows.filter(r => !!r.bgColor).length;
   const cntF = validRows.filter(r => r.f === '⭕️' || (fKey && String(r.a || '').indexOf(fKey) !== -1)).length;
   const cntG = validRows.filter(r => r.g === '⭕️' || (gKey && String(r.a || '').indexOf(gKey) !== -1)).length;
   const dtDisp = state.firstStampDisplay || '現在時刻（分止め）';
   const remarkDisp = state.ssName || '（シート名自動取得）';
+  const colorNote = cntColored > 0 ? `（うちチーム色付：${cntColored}件）` : '';
 
   const confirmMsg =
     '③ 以下の内容で各シート（fixAllExistingData）へ直接登録し、\n' +
     'Googleドライブへ「修正後BK」を保存しますか？\n\n' +
     '📅 記録日時：' + dtDisp + '\n' +
     '📝 備考（F列）：' + remarkDisp + '\n' +
-    '・参加回数：' + cntD + '件\n' +
+    '・参加回数：' + cntD + '件' + colorNote + '\n' +
     '・表彰回数（' + fKey + '）：' + cntF + '件\n' +
     '・イベント（' + gKey + '）：' + cntG + '件';
 
@@ -2531,6 +2720,7 @@ function runResetTodayLog() {
       hideBusy();
       clearAlertFlashState();
       clearPityFlash();
+      hideRecentTeamColorPanel();
       logSearchQuery = '';
       const s1 = document.getElementById('log-search-scan');
       const s2 = document.getElementById('log-search-list');
