@@ -1120,7 +1120,7 @@ table.winner-grid-table td.col-row-num {
           <button type="button" class="action-btn btn-sub" onclick="openLogEditModal()">🛠️ ② ログ管理・修正</button>
           <button type="button" class="action-btn btn-green" onclick="runTransferAndPostBackup()">📂 ③ データ登録（直接追記）＆後BKを実行</button>
           <div id="transfer-status-note" class="transfer-status-note" style="display:none;"></div>
-          <div class="step-sub-label">④ 登録先シート確認（fixAllExistingData）</div>
+          <div class="step-sub-label">④ 登録先シート確認（最新順 / fixAllExistingData）</div>
           <div class="grid-3">
             <a id="link-dest-d" class="mini-btn link-btn" target="_blank" rel="noopener" href="#">🔗 参加回数</a>
             <a id="link-dest-f" class="mini-btn link-btn" target="_blank" rel="noopener" href="#">🔗 表彰回数</a>
@@ -1130,6 +1130,7 @@ table.winner-grid-table td.col-row-num {
             <div class="confirm-warning-title">⚠️ 登録後の必須確認</div>
             必ずボタンを押して各シートを表示し、内容を確認してください。訂正が必要な場合は報告をお願いします
           </div>
+          <button type="button" id="sync-latest-btn" class="action-btn btn-sub" onclick="runSyncLatestViewSheets()">🔄 最新順タブを3シートまとめて再同期（原本手修正時）</button>
           <button type="button" class="action-btn btn-teal" onclick="openWinnerModal()">✏️ ⑤ 当選者管理シートを開いて編集・削除</button>
           <button type="button" class="action-btn btn-red" onclick="runResetTodayLog()">🗑️ ⑥ 本日の打刻ログを初期化</button>
         </div>
@@ -1467,6 +1468,6 @@ table.winner-grid-table td.col-row-num {
 
 <!-- ★将来バージョンアップ時に ?v= の後ろを変えると全端末のキャッシュが自動切替されます -->
 <script src="device.js?v=4"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
