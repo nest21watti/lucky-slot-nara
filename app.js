@@ -1,5 +1,5 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面・紙吹雪反転対応)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・確ボタン緑固定・E列リンク化・サウンド・🚨ロック・新規チームカラー記録(D列＆転記先A〜F列)・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆後BK
+// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面・紙吹雪反転対応)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・確ボタン緑固定・E列リンク化・サウンド・🚨ロック・新規チームカラー記録(D列＆転記先A〜F列)・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆最新順タブ自動更新/手動再同期＆後BK
 // =========================================================================
 
 // =========================================================================
@@ -717,7 +717,6 @@ function normalizeSearchText(str) {
   } else {
     s = s.replace(/\u3000/g, ' ').replace(/[！-～]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
   }
-  // カタカナをひらがなへ統一し、小文字化
   return s
     .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
     .toLowerCase()
@@ -2403,7 +2402,7 @@ function confirmResetSlotHistory() {
 }
 
 // =========================================================================
-// 締め作業 ①〜⑥
+// 締め作業 ①〜⑥ ＆ 最新順タブ手動再同期
 // =========================================================================
 function runPreBackup() {
   if (!confirm('① ログを修正する前の生データを「修正前BK」としてGoogleドライブへ保存しますか？')) return;
@@ -2505,7 +2504,7 @@ function runTransferAndPostBackup() {
   const colorNote = cntColored > 0 ? `（うちチーム色付：${cntColored}件）` : '';
 
   const confirmMsg =
-    '③ 以下の内容で各シート（fixAllExistingData）へ直接登録し、\n' +
+    '③ 以下の内容で各シート（fixAllExistingData ＆ 最新順タブ）へ登録し、\n' +
     'Googleドライブへ「修正後BK」を保存しますか？\n\n' +
     '📅 記録日時：' + dtDisp + '\n' +
     '📝 備考（F列）：' + remarkDisp + '\n' +
@@ -2519,7 +2518,7 @@ function runTransferAndPostBackup() {
 }
 
 function executeTransferRequest(forceFlag) {
-  showBusy('📂 fixAllExistingData へ直接登録 ＆ 修正後BK保存中...');
+  showBusy('📂 fixAllExistingData 登録 ＆ 最新順タブ更新 ＆ 修正後BK保存中...');
   callGasApi('executeTransferAndPostBackup', [!!forceFlag])
     .then(function(res) {
       hideBusy();
@@ -2541,6 +2540,41 @@ function executeTransferRequest(forceFlag) {
     .catch(function(err) {
       hideBusy();
       alert('登録・BKエラー: ' + (err.message || err));
+    });
+}
+
+function runSyncLatestViewSheets() {
+  if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) {
+    showToast('🔌 先にGAS接続先URLを設定してください');
+    if (typeof openGasUrlModal === 'function') openGasUrlModal();
+    return;
+  }
+  const ok = confirm(
+    '参加回数・表彰回数・イベントの3シートすべてで、\n' +
+    '原本（fixAllExistingData）から「最新順」タブを再同期しますか？\n\n' +
+    '※原本を手修正したあとや、初回に過去分をまとめて反映したいときに使用します。'
+  );
+  if (!ok) return;
+
+  const btn = document.getElementById('sync-latest-btn');
+  if (btn) btn.disabled = true;
+  showBusy('🔄 3シートの「最新順」タブを再同期中です...');
+
+  callGasApi('syncLatestViewSheets', [])
+    .then(function(res) {
+      hideBusy();
+      if (btn) btn.disabled = false;
+      alert('✅ ' + (res && res.message ? res.message : '最新順タブを再同期しました'));
+    })
+    .catch(function(err) {
+      hideBusy();
+      if (btn) btn.disabled = false;
+      const msg = String((err && err.message) ? err.message : err);
+      if (msg.indexOf('未対応のアクション') !== -1) {
+        alert('接続先のGASが旧バージョンのため、「最新順」タブの再同期に未対応です。\nGAS側の「Code.gs」を更新し、新バージョンでデプロイしてください。');
+      } else {
+        alert('再同期エラー: ' + msg);
+      }
     });
 }
 
