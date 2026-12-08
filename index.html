@@ -1084,7 +1084,16 @@ table.winner-grid-table td.col-row-num {
         </table>
       </div>
 
-      <!-- 🔗 外部ツール・リンク（打刻ログ表のすぐ下・データ参照カードの上へ配置／URL未登録時は非表示） -->
+      <!-- 📋 列データ簡単コピー（D・E列：テーブルのすぐ下へ配置） -->
+      <div class="section-card">
+        <div class="section-title">📋 列データ簡単コピー（他スプレッドシート貼付用）</div>
+        <div class="grid-2">
+          <button type="button" class="mini-btn" onclick="copyColumnData('D')">D列コピー</button>
+          <button type="button" class="mini-btn" onclick="copyColumnData('E')">E列コピー</button>
+        </div>
+      </div>
+
+      <!-- 🔗 外部ツール・リンク（列データ簡単コピーのすぐ下・データ参照カードの上へ配置／URL未登録時は非表示） -->
       <div id="custom-links-area" class="section-card" style="display:none;">
         <div class="section-title">🔗 外部ツール・リンク（設定シートで編集可）</div>
         <div id="custom-links-row" class="custom-links-row"></div>
@@ -1103,16 +1112,7 @@ table.winner-grid-table td.col-row-num {
         <div id="cache-status-note" class="cache-status-note">※ 名簿・当選者・設定は起動時に自動最新化され、最大6時間キャッシュで高速動作します。</div>
       </div>
 
-      <!-- 2. 📋 列データ簡単コピー（D・E列） -->
-      <div class="section-card">
-        <div class="section-title">📋 列データ簡単コピー（他スプレッドシート貼付用）</div>
-        <div class="grid-2">
-          <button type="button" class="mini-btn" onclick="copyColumnData('D')">D列コピー</button>
-          <button type="button" class="mini-btn" onclick="copyColumnData('E')">E列コピー</button>
-        </div>
-      </div>
-
-      <!-- 3. 📂 締め作業（連番ガイド付き） -->
+      <!-- 2. 📂 締め作業（連番ガイド付き） -->
       <div class="section-card">
         <div class="section-title">📂 締め作業（①前BK ➔ ②修正 ➔ ③データ登録＆後BK ➔ ④確認 ➔ ⑤当選者整理 ➔ ⑥初期化）</div>
         <div class="btn-stack">
