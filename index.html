@@ -6,6 +6,7 @@
 <!-- ★ブラウザのタブ名（必要時に書き換え） -->
 <title>Pokémon GO 奈良 打刻Web Luckyスロット</title>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 <style>
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -468,19 +469,21 @@ body.flip-face .qr-top-bar {
   border-color: #0f172a;
 }
 
-/* 自動更新バー ＆ キャッシュ最新化ミニボタン */
+/* 一覧更新バー（v1.3：5分おき自動更新＋「🔄 一覧更新」ボタン入れ替え）＆ 名簿更新ミニボタン */
 .status-bar {
   display: flex; justify-content: space-between; align-items: center;
   margin-bottom: 6px; gap: 5px;
 }
-.poll-btn {
-  padding: 7px 9px; font-size: 0.78rem; font-weight: 800;
-  border-radius: 8px; border: 1px solid #cbd5e1; background: #ecfdf5;
+.list-refresh-btn {
+  padding: 7px 11px; font-size: 0.8rem; font-weight: 900;
+  border-radius: 8px; border: 1.5px solid #10b981; background: #ecfdf5;
   color: #065f46; cursor: pointer; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(6, 95, 70, 0.12);
 }
-.poll-btn.paused { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
+.list-refresh-btn:active { transform: scale(0.97); }
+.list-refresh-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .cache-mini-btn {
-  padding: 7px 10px; font-size: 0.78rem; font-weight: 800;
+  padding: 7px 9px; font-size: 0.76rem; font-weight: 800;
   border-radius: 8px; border: 1px solid #38bdf8;
   background: #e0f2fe; color: #0369a1; cursor: pointer; white-space: nowrap;
 }
@@ -554,10 +557,30 @@ td:last-child { border-right: none; }
 .td-stamping { font-size: 0.74rem; color: #475569; }
 .td-center { text-align: center; font-weight: 800; }
 .row-canceled { opacity: 0.45; background: #f8fafc; }
+
+/* ① A列（Status）項目別カラー（色違=マゼンタ / Event=青 / 両方=オレンジ / 取消=グレー） */
 select.st-sel {
-  padding: 4px 2px; font-size: 0.78rem; font-weight: bold;
-  border-radius: 6px; border: 1px solid #94a3b8; background: #fff;
+  padding: 4px 3px; font-size: 0.78rem; font-weight: 800;
+  border-radius: 6px; border: 1.5px solid #94a3b8;
+  background: #ffffff; color: #475569;
 }
+select.st-sel.st-f {
+  color: #be185d; background: #fdf2f8; border-color: #ec4899;
+}
+select.st-sel.st-g {
+  color: #1d4ed8; background: #eff6ff; border-color: #3b82f6;
+}
+select.st-sel.st-fg {
+  color: #c2410c; background: #fff7ed; border-color: #f97316;
+}
+select.st-sel.st-cancel {
+  color: #64748b; background: #f1f5f9; border-color: #94a3b8;
+}
+.st-text-f { color: #be185d; font-weight: 900; }
+.st-text-g { color: #1d4ed8; font-weight: 900; }
+.st-text-fg { color: #c2410c; font-weight: 900; }
+.st-text-cancel { color: #64748b; font-weight: 800; }
+
 .done-btn {
   padding: 5px 8px; font-size: 0.82rem; font-weight: 800;
   border-radius: 6px; border: 1px solid #94a3b8;
@@ -744,7 +767,7 @@ select.st-sel {
   font-size: 0.78rem; font-weight: 800; text-align: center; color: #0f172a;
 }
 
-/* 複数アプリ切替リスト */
+/* 複数アプリ切替リスト ＆ ④ 復元用URL / QRパネル */
 .app-switch-list {
   display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;
 }
@@ -784,6 +807,33 @@ select.st-sel {
 }
 .modal-divider {
   border: none; border-top: 1px dashed #cbd5e1; margin: 10px 0;
+}
+.backup-restore-box {
+  background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 9px;
+  padding: 9px; margin-top: 8px;
+}
+.backup-restore-title {
+  font-size: 0.8rem; font-weight: 900; color: #166534; margin-bottom: 4px;
+}
+.backup-restore-desc {
+  font-size: 0.72rem; color: #14532d; line-height: 1.45; margin-bottom: 7px;
+}
+.backup-qr-panel {
+  display: none; margin-top: 8px; padding: 10px;
+  background: #ffffff; border: 1px solid #bbf7d0; border-radius: 8px;
+  text-align: center;
+}
+.backup-qr-img-wrap {
+  display: flex; justify-content: center; align-items: center;
+  margin: 6px 0;
+}
+.backup-qr-img-wrap img {
+  width: 210px; height: 210px; max-width: 100%;
+  image-rendering: pixelated; border: 6px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14); border-radius: 6px;
+}
+.backup-qr-meta {
+  font-size: 0.72rem; font-weight: 800; color: #334155; margin-top: 4px; line-height: 1.4;
 }
 
 /* 項目別サウンド設定 */
@@ -1028,10 +1078,10 @@ table.winner-grid-table td.col-row-num {
         </div>
       </div>
 
-      <!-- 自動更新バー＆キャッシュ最新化＆当日ログ検索＆打刻履歴（A〜H全列表示） -->
+      <!-- 一覧更新バー（5分自動更新＋手動「🔄 一覧更新」）＆名簿更新＆当日ログ検索＆打刻履歴（A〜H全列表示） -->
       <div class="status-bar">
-        <button type="button" id="poll-btn-1" class="poll-btn" onclick="togglePolling()">🟢 自動更新中</button>
-        <button type="button" id="cache-refresh-btn-1" class="cache-mini-btn" onclick="triggerManualCacheRefresh()">🔄 最新化</button>
+        <button type="button" id="list-refresh-btn-1" class="list-refresh-btn" onclick="triggerListRefresh()" title="他の端末で打刻した分を今すぐ一覧へ反映（通常は5分おきに自動同期）">🔄 一覧更新</button>
+        <button type="button" id="cache-refresh-btn-1" class="cache-mini-btn" onclick="triggerManualCacheRefresh()" title="名簿・当選者・設定キャッシュを最新化">🔄 名簿更新</button>
         <span class="count-pill" id="count-pill-1">打刻: 0件</span>
       </div>
       <div class="log-search-bar" id="log-search-bar-1">
@@ -1059,8 +1109,8 @@ table.winner-grid-table td.col-row-num {
     <!-- ==================== ページ2：設定 / 締め ==================== -->
     <div id="page-list" style="display:none;">
       <div class="status-bar">
-        <button type="button" id="poll-btn-2" class="poll-btn" onclick="togglePolling()">🟢 自動更新中</button>
-        <button type="button" id="cache-refresh-btn-2" class="cache-mini-btn" onclick="triggerManualCacheRefresh()">🔄 最新化</button>
+        <button type="button" id="list-refresh-btn-2" class="list-refresh-btn" onclick="triggerListRefresh()" title="他の端末で打刻した分を今すぐ一覧へ反映（通常は5分おきに自動同期）">🔄 一覧更新</button>
+        <button type="button" id="cache-refresh-btn-2" class="cache-mini-btn" onclick="triggerManualCacheRefresh()" title="名簿・当選者・設定キャッシュを最新化">🔄 名簿更新</button>
         <span class="count-pill" id="count-pill-2">打刻: 0件</span>
       </div>
       <div class="log-search-bar" id="log-search-bar-2">
@@ -1107,9 +1157,9 @@ table.winner-grid-table td.col-row-num {
           <button type="button" class="action-btn btn-blue" onclick="openFullLogModal()">👁️ 打刻ログ（全列 A〜H）を参照する</button>
           <button type="button" class="action-btn btn-amber" onclick="openSlotHistoryModal()">🎰 スロット履歴を参照する（閲覧専用）</button>
           <button type="button" class="action-btn btn-sub" onclick="openSettingsModal()">⚙️ スロット・アプリ設定</button>
-          <button type="button" class="action-btn btn-sub" onclick="openGasUrlModal()">🔌 接続先GAS URL設定（アプリ切替）</button>
+          <button type="button" class="action-btn btn-sub" onclick="openGasUrlModal()">🔌 接続先GAS URL設定（アプリ切替・復元）</button>
         </div>
-        <div id="cache-status-note" class="cache-status-note">※ 名簿・当選者・設定は起動時に自動最新化され、最大6時間キャッシュで高速動作します。</div>
+        <div id="cache-status-note" class="cache-status-note">※ 名簿・当選者・設定は起動時に自動最新化され、最大6時間キャッシュで高速動作します（一覧の自動同期は5分おき）。</div>
       </div>
 
       <!-- 2. 📂 締め作業（連番ガイド付き） -->
@@ -1138,11 +1188,11 @@ table.winner-grid-table td.col-row-num {
     </div>
   </div>
 
-  <!-- ==================== モーダル0：🔌 GAS接続先URL設定＆ワンタップ切替 ==================== -->
+  <!-- ==================== モーダル0：🔌 GAS接続先URL設定＆ワンタップ切替＆復元用URL/QR ==================== -->
   <div id="modal-gas-url" class="modal-bg">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>🔌 アプリ接続・ワンタップ切替</h3>
+        <h3>🔌 アプリ接続・切替・復元</h3>
         <button type="button" class="close-x" onclick="closeModal('modal-gas-url')">閉じる</button>
       </div>
       <div class="modal-scroll-body">
@@ -1152,13 +1202,33 @@ table.winner-grid-table td.col-row-num {
         </div>
 
         <button type="button" class="action-btn btn-sub" style="margin-bottom:8px;" onclick="copyShareSetupLink()">
-          🔗 選択中アプリの「スタッフ共有用URL」をコピー
+          🔗 選択中アプリ（1件）の「スタッフ共有用URL」をコピー
         </button>
+
+        <!-- ④ キャッシュクリア消失対策：全リスト復元用URL / QR -->
+        <div class="backup-restore-box">
+          <div class="backup-restore-title">🛡️ 登録リストの消失対策（キャッシュクリア・機種変更用）</div>
+          <div class="backup-restore-desc">
+            上の登録済みアプリ一覧をまるごと埋め込んだ<strong>「復元用URL / QR」</strong>を作れます。このURLで<strong>ホーム画面ショートカット</strong>を作っておけば、キャッシュクリアで消えてもアイコンを開くだけで自動復活します。
+          </div>
+          <div class="grid-2" style="margin-bottom:6px;">
+            <button type="button" class="mini-btn link-btn" onclick="copyBackupRestoreUrl()">📋 復元用URLコピー</button>
+            <button type="button" class="mini-btn" onclick="toggleBackupRestoreQr()">📱 復元用QR表示</button>
+          </div>
+          <button type="button" class="action-btn btn-teal" style="padding:9px 8px; font-size:0.82rem;" onclick="applyBackupRestoreUrlToBar()">
+            📌 ホーム画面追加用に復元URLをセット
+          </button>
+          <div id="backup-qr-panel" class="backup-qr-panel">
+            <div style="font-size:0.78rem; font-weight:900; color:#166534;">📱 登録リスト復元用QRコード（スクショ保存OK）</div>
+            <div id="backup-qr-img-wrap" class="backup-qr-img-wrap"></div>
+            <div id="backup-qr-meta" class="backup-qr-meta"></div>
+          </div>
+        </div>
 
         <hr class="modal-divider">
 
         <div class="conn-note">
-          新しいGASを追加する場合は <code>/exec</code> のURLを入力してください（共有URLをスマホで1回開くだけでも自動でリストに追加されます）。
+          新しいGASを追加する場合は <code>/exec</code> のURLを入力してください（共有URLや復元用QRをスマホで1回開くだけでも自動でリストに追加されます）。
         </div>
         <div class="form-row">
           <label>GAS ウェブアプリURL（https://script.google.com/macros/s/..../exec）</label>
@@ -1379,7 +1449,7 @@ table.winner-grid-table td.col-row-num {
           </select>
         </div>
 
-        <!-- ⏱️ 時間・スピード設定（3項目まとめ・下限〜上限ガード付き） -->
+        <!-- ⏱️ 時間・スピード設定（下限〜上限ガード付き） -->
         <div class="time-settings-box">
           <div class="time-settings-title">⏱️ 時間・スピード設定</div>
 
@@ -1395,10 +1465,8 @@ table.winner-grid-table td.col-row-num {
             <div class="form-help">スロット停止後、次の人の読取を受け付けない待ち時間です（初期値：1.0秒／即停止タップ時は最大0.45秒）。</div>
           </div>
 
-          <div class="form-row">
-            <label>③ 操作後の自動更新一時停止（秒）［5 〜 120秒］</label>
-            <input type="number" step="1" min="5" max="120" id="set-pauseSeconds">
-            <div class="form-help">打刻やA/B列の操作後、5秒ごとの自動更新を一時停止する時間です（初期値：15秒・0秒で自動再開）。</div>
+          <div class="form-help" style="margin-top:6px;">
+            ※ 一覧の自動同期は軽量化のため<strong>5分おき</strong>に設定されています。他端末の打刻をすぐ確認したいときは一覧すぐ上の<strong>「🔄 一覧更新」</strong>を押してください。
           </div>
         </div>
 
@@ -1467,7 +1535,7 @@ table.winner-grid-table td.col-row-num {
 </div>
 
 <!-- ★将来バージョンアップ時に ?v= の後ろを変えると全端末のキャッシュが自動切替されます -->
-<script src="device.js?v=4"></script>
-<script src="app.js?v=7"></script>
+<script src="device.js?v=5"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
