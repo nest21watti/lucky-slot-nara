@@ -1,11 +1,18 @@
 // =========================================================================
-// device.js : 複数GASアプリ切替 / GAS API通信 / カメラQR(上下2帯分離・枠内限定解析・前後切替・鏡像・WakeLock) / Web NFC
+// device.js : 複数GASアプリ切替 / ④復元用URL・QR(キャッシュクリア対策) / GAS API通信(②打刻15秒・重い処理60秒タイムアウト) / カメラQR / Web NFC
 // =========================================================================
 
 const LEGACY_GAS_URL_KEY = 'NARA_LUCKY_SLOT_GAS_URL_V1';
 const APP_REGISTRY_KEY = 'NARA_LUCKY_SLOT_APPS_V2';
 const ACTIVE_APP_ID_KEY = 'NARA_LUCKY_SLOT_ACTIVE_APP_ID_V2';
 const CAMERA_FACING_KEY = 'NARA_LUCKY_SLOT_CAM_FACING_V1';
+
+const GAS_URL_PREFIX = 'https://script.google.com/macros/s/';
+const GAS_URL_SUFFIX = '/exec';
+
+// ② タイムアウト上限設定（通常は1〜2秒で即完了・通信が迷子になった時だけ非常ブレーキ発動）
+const SCAN_API_TIMEOUT_MS = 15000;   // 打刻（スキャン）：15秒
+const HEAVY_API_TIMEOUT_MS = 60000;  // 締め作業・最新化・一覧更新・当選者編集など：60秒
 
 let appRegistry = [];
 let activeAppId = null;
@@ -34,8 +41,16 @@ let nfcIsRunning = false;
 let nfcLastCode = '';
 let nfcLastTime = 0;
 
+// 安全用HTMLエスケープ（app.js読込前のフォールバック含む）
+function safeEscapeHtml(s) {
+  if (typeof escapeHtml === 'function') return escapeHtml(s);
+  return String(s || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 // -------------------------------------------------------------------------
-// 初期化（複数アプリリスト復元 ＆ 共有URLからの自動登録）
+// 初期化（複数アプリリスト復元 ＆ 共有URL / 復元用URLからの自動登録）
 // -------------------------------------------------------------------------
 function initDeviceLayer() {
   try {
@@ -47,7 +62,24 @@ function initDeviceLayer() {
 
   loadAppRegistry();
 
-  // 共有URL（#gas=... または ?gas=...）から開かれた場合、自動でリストへ登録＆切替
+  // 1) ④ 全リスト復元用URL（#restore=... または ?restore=...）からの自動復元
+  try {
+    let restoreToken = '';
+    const hash = String(window.location.hash || '');
+    if (hash.indexOf('restore=') !== -1) {
+      const hParams = new URLSearchParams(hash.replace(/^#/, ''));
+      restoreToken = hParams.get('restore') || '';
+    }
+    if (!restoreToken && window.location.search) {
+      const qParams = new URLSearchParams(window.location.search);
+      restoreToken = qParams.get('restore') || '';
+    }
+    if (restoreToken) {
+      applyRestoreToken(restoreToken);
+    }
+  } catch (e) {}
+
+  // 2) 従来の単一アプリ共有URL（#gas=... または ?gas=...）からの自動登録＆切替
   try {
     let incomingUrl = '';
     let incomingName = '';
@@ -110,6 +142,209 @@ function normalizeGasUrl(raw) {
   return s.split('?')[0];
 }
 
+// -------------------------------------------------------------------------
+// ④ 登録済みアプリ一覧の圧縮・復元ヘルパー（キャッシュクリア消失対策）
+// -------------------------------------------------------------------------
+function extractGasScriptId(url) {
+  const norm = normalizeGasUrl(url);
+  if (!norm) return '';
+  if (norm.indexOf(GAS_URL_PREFIX) === 0 && norm.slice(-GAS_URL_SUFFIX.length) === GAS_URL_SUFFIX) {
+    return norm.slice(GAS_URL_PREFIX.length, -GAS_URL_SUFFIX.length);
+  }
+  return norm;
+}
+
+function expandGasScriptId(token) {
+  const s = String(token || '').trim();
+  if (!s) return '';
+  if (/^https:\/\//i.test(s)) return normalizeGasUrl(s);
+  return normalizeGasUrl(GAS_URL_PREFIX + s + GAS_URL_SUFFIX);
+}
+
+function encodeUtf8Base64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeUtf8Base64Url(b64u) {
+  let b64 = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4 !== 0) b64 += '=';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function buildBackupRestoreUrl() {
+  if (!appRegistry || appRegistry.length === 0) return '';
+  const activeIdx = Math.max(0, appRegistry.findIndex(a => a.id === activeAppId));
+  // 共通ドメインを省き、[scriptId, 表示名, 確認色(6桁)] の最小配列で圧縮
+  const compactApps = appRegistry.map(a => {
+    const sid = extractGasScriptId(a.url);
+    const label = getAppDisplayLabel(a);
+    const col = String(a.color || '').replace(/^#/, '').toLowerCase();
+    return col ? [sid, label, col] : [sid, label];
+  });
+  const payload = { v: 1, i: activeIdx, a: compactApps };
+  const token = encodeUtf8Base64Url(JSON.stringify(payload));
+  const base = window.location.origin + window.location.pathname;
+  return base + '#restore=' + token;
+}
+
+function applyRestoreToken(token) {
+  const rawJson = decodeUtf8Base64Url(token);
+  const parsed = JSON.parse(rawJson);
+  if (!parsed || !Array.isArray(parsed.a) || parsed.a.length === 0) return;
+
+  const wasEmpty = (appRegistry.length === 0);
+  let addedCount = 0;
+  const restoredIds = [];
+
+  parsed.a.forEach((entry, idx) => {
+    if (!Array.isArray(entry) || !entry[0]) return;
+    const url = expandGasScriptId(entry[0]);
+    if (!url) return;
+    const label = String(entry[1] || '').trim() || ('復元アプリ' + (idx + 1));
+    const colRaw = String(entry[2] || '').trim().replace(/^#/, '');
+    const color = /^[0-9a-f]{6}$/i.test(colRaw) ? ('#' + colRaw.toLowerCase()) : '#1e3a8a';
+
+    let existing = appRegistry.find(a => a.url === url);
+    if (!existing) {
+      existing = {
+        id: 'app_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000),
+        url: url,
+        ssName: label,
+        customName: '',
+        color: color
+      };
+      appRegistry.push(existing);
+      addedCount++;
+    }
+    restoredIds.push(existing.id);
+  });
+
+  if (restoredIds.length === 0) return;
+
+  if (wasEmpty) {
+    const targetIdx = (typeof parsed.i === 'number' && parsed.i >= 0 && parsed.i < restoredIds.length) ? parsed.i : 0;
+    activeAppId = restoredIds[targetIdx];
+  } else if (!getActiveAppObj()) {
+    activeAppId = restoredIds[0];
+  }
+
+  saveAppRegistry();
+
+  if (addedCount > 0 && typeof showToast === 'function') {
+    showToast(`🛡️ 復元用URLから ${addedCount}件のアプリ設定を自動復元しました`);
+  }
+}
+
+// URLバーに #restore= が付いている状態でリストを編集した場合、古い情報が再復活しないよう自動追従
+function syncUrlBarRestoreHashIfPresent() {
+  try {
+    const hash = String(window.location.hash || '');
+    if (hash.indexOf('restore=') === -1) return;
+    if (!window.history || !window.history.replaceState) return;
+    if (appRegistry.length === 0) {
+      window.history.replaceState(null, '', window.location.origin + window.location.pathname);
+    } else {
+      window.history.replaceState(null, '', buildBackupRestoreUrl());
+    }
+  } catch (e) {}
+}
+
+function hideBackupQrPanel() {
+  const panel = document.getElementById('backup-qr-panel');
+  if (panel) panel.style.display = 'none';
+}
+
+function copyBackupRestoreUrl() {
+  const url = buildBackupRestoreUrl();
+  if (!url) {
+    alert('先に1件以上のGASアプリを登録してください。');
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(function() {
+      if (typeof showToast === 'function') {
+        showToast(`📋 全${appRegistry.length}件入りの「復元用URL」をコピーしました`);
+      }
+    }).catch(function() {
+      fallbackCopyText(url);
+    });
+  } else {
+    fallbackCopyText(url);
+  }
+}
+
+function applyBackupRestoreUrlToBar() {
+  const url = buildBackupRestoreUrl();
+  if (!url) {
+    alert('先に1件以上のGASアプリを登録してください。');
+    return;
+  }
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, '', url);
+  } else {
+    window.location.hash = url.split('#')[1] || '';
+  }
+  alert(
+    `📌 アドレスバーに「全${appRegistry.length}件入りの復元用URL」をセットしました！\n\n` +
+    'このままブラウザのメニュー（⋮ や共有ボタン）から「ホーム画面に追加」を行ってください。\n' +
+    '※今後キャッシュクリアで消えても、そのアイコンを開くだけで全アプリが自動復活します。'
+  );
+  if (typeof showToast === 'function') {
+    showToast('📌 ホーム画面追加用の復元URLをセットしました');
+  }
+}
+
+function toggleBackupRestoreQr() {
+  const panel = document.getElementById('backup-qr-panel');
+  const imgWrap = document.getElementById('backup-qr-img-wrap');
+  const metaEl = document.getElementById('backup-qr-meta');
+  if (!panel || !imgWrap) return;
+
+  if (panel.style.display === 'block') {
+    panel.style.display = 'none';
+    return;
+  }
+
+  const url = buildBackupRestoreUrl();
+  if (!url) {
+    alert('先に1件以上のGASアプリを登録してください。');
+    return;
+  }
+
+  if (typeof window.qrcode !== 'function') {
+    alert('QR生成ライブラリの読み込み中です。1〜2秒待ってからもう一度押してください。');
+    return;
+  }
+
+  try {
+    // 誤り訂正L・バージョン自動決定で複数アプリでも潰れにくく生成
+    const qr = window.qrcode(0, 'L');
+    qr.addData(url);
+    qr.make();
+    const dataUrl = qr.createDataURL(6, 4);
+    imgWrap.innerHTML = `<img src="${dataUrl}" alt="登録リスト復元用QRコード">`;
+    if (metaEl) {
+      metaEl.innerText = `登録済み ${appRegistry.length}件を収録（URL長：${url.length}文字）\n別のスマホで読み取るか、スクショを保存しておくと安心です。`;
+    }
+    panel.style.display = 'block';
+  } catch (err) {
+    alert('登録件数が多すぎるためQRコードに収まりませんでした。「📋 復元用URLコピー」をご利用ください。');
+  }
+}
+
+// -------------------------------------------------------------------------
+// アプリリスト読み込み・保存・メタ同期
+// -------------------------------------------------------------------------
 function loadAppRegistry() {
   try {
     const raw = localStorage.getItem(APP_REGISTRY_KEY);
@@ -184,7 +419,10 @@ function syncActiveAppMeta(ssName, highlightColor) {
     active.color = highlightColor;
     changed = true;
   }
-  if (changed) saveAppRegistry();
+  if (changed) {
+    saveAppRegistry();
+    syncUrlBarRestoreHashIfPresent();
+  }
 }
 
 function getGasApiUrl() {
@@ -206,17 +444,34 @@ function updateConnButtonUi() {
 }
 
 // -------------------------------------------------------------------------
-// GAS API 通信本体（text/plain送信でCORSプリフライトを完全回避）
+// GAS API 通信本体（② 打刻15秒 / 重い処理60秒のタイムアウト安全装置付き）
 // -------------------------------------------------------------------------
-async function callGasApi(action, args, customUrl) {
+async function callGasApi(action, args, customUrl, options) {
   const endpoint = customUrl ? normalizeGasUrl(customUrl) : getGasApiUrl();
   if (!endpoint) {
     throw new Error('接続先GAS URLが未設定です。右上の「🔌 未接続」ボタンから設定してください。');
   }
 
+  const defaultTimeout = (action === 'addScanData') ? SCAN_API_TIMEOUT_MS : HEAVY_API_TIMEOUT_MS;
+  const timeoutMs = (options && typeof options.timeoutMs === 'number' && options.timeoutMs > 0)
+    ? options.timeoutMs
+    : defaultTimeout;
+
+  let controller = null;
+  let timeoutId = null;
+  let isTimedOut = false;
+
+  if (typeof AbortController !== 'undefined') {
+    controller = new AbortController();
+    timeoutId = setTimeout(function() {
+      isTimedOut = true;
+      try { controller.abort(); } catch (e) {}
+    }, timeoutMs);
+  }
+
   let response;
   try {
-    response = await fetch(endpoint, {
+    const fetchOpts = {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
@@ -224,12 +479,36 @@ async function callGasApi(action, args, customUrl) {
         args: Array.isArray(args) ? args : []
       }),
       redirect: 'follow'
-    });
+    };
+    if (controller) fetchOpts.signal = controller.signal;
+    response = await fetch(endpoint, fetchOpts);
   } catch (netErr) {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (isTimedOut || (netErr && netErr.name === 'AbortError')) {
+      const sec = Math.round(timeoutMs / 1000);
+      const tErr = new Error('通信がタイムアウトしました（' + sec + '秒応答なし）');
+      tErr.isTimeout = true;
+      throw tErr;
+    }
     throw new Error('通信に失敗しました。電波状況またはGAS URLを確認してください。');
   }
 
-  const rawText = await response.text();
+  let rawText = '';
+  try {
+    rawText = await response.text();
+  } catch (readErr) {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (isTimedOut || (readErr && readErr.name === 'AbortError')) {
+      const sec = Math.round(timeoutMs / 1000);
+      const tErr = new Error('通信がタイムアウトしました（' + sec + '秒応答なし）');
+      tErr.isTimeout = true;
+      throw tErr;
+    }
+    throw new Error('サーバー応答の読み込みに失敗しました。');
+  }
+
+  if (timeoutId) clearTimeout(timeoutId);
+
   let parsed;
   try {
     parsed = JSON.parse(rawText);
@@ -244,6 +523,14 @@ async function callGasApi(action, args, customUrl) {
     throw new Error((parsed && parsed.error) ? parsed.error : 'GAS側でエラーが発生しました。');
   }
   return parsed.data;
+}
+
+// ② タイムアウト・通信エラー時にカメラQR／NFCの連続読み取りブロックを即解除
+function resetDeviceScanDedup() {
+  qrLastCode = '';
+  qrLastTime = 0;
+  nfcLastCode = '';
+  nfcLastTime = 0;
 }
 
 // -------------------------------------------------------------------------
@@ -265,14 +552,14 @@ function renderAppRegistryList() {
     const dotColor = app.color || '#1e3a8a';
     return `
       <div class="app-switch-item${isActive ? ' active' : ''}">
-        <span class="app-color-dot" style="background:${escapeHtml(dotColor)};"></span>
-        <div class="app-switch-info" onclick="switchRegisteredApp('${escapeHtml(app.id)}')">
-          <div class="app-switch-name">${isActive ? '🟢 ' : ''}${escapeHtml(disp)}</div>
-          <div class="app-switch-sub">${escapeHtml(sub)}</div>
+        <span class="app-color-dot" style="background:${safeEscapeHtml(dotColor)};"></span>
+        <div class="app-switch-info" onclick="switchRegisteredApp('${safeEscapeHtml(app.id)}')">
+          <div class="app-switch-name">${isActive ? '🟢 ' : ''}${safeEscapeHtml(disp)}</div>
+          <div class="app-switch-sub">${safeEscapeHtml(sub)}</div>
         </div>
         <div class="app-switch-acts">
-          <button type="button" class="app-mini-act" onclick="renameRegisteredApp('${escapeHtml(app.id)}')" title="表示名を変更">✏️</button>
-          <button type="button" class="app-mini-act del" onclick="removeRegisteredApp('${escapeHtml(app.id)}')" title="リストから削除">🗑️</button>
+          <button type="button" class="app-mini-act" onclick="renameRegisteredApp('${safeEscapeHtml(app.id)}')" title="表示名を変更">✏️</button>
+          <button type="button" class="app-mini-act del" onclick="removeRegisteredApp('${safeEscapeHtml(app.id)}')" title="リストから削除">🗑️</button>
         </div>
       </div>
     `;
@@ -284,6 +571,8 @@ async function switchRegisteredApp(id) {
   if (!target) return;
   activeAppId = target.id;
   saveAppRegistry();
+  syncUrlBarRestoreHashIfPresent();
+  hideBackupQrPanel();
   updateConnButtonUi();
   renderAppRegistryList();
   if (typeof closeModal === 'function') closeModal('modal-gas-url');
@@ -305,6 +594,8 @@ function renameRegisteredApp(id) {
   if (next === null) return;
   target.customName = next.trim();
   saveAppRegistry();
+  syncUrlBarRestoreHashIfPresent();
+  hideBackupQrPanel();
   renderAppRegistryList();
   if (target.id === activeAppId) {
     if (typeof updateHeaderTitleUi === 'function') {
@@ -326,6 +617,8 @@ function removeRegisteredApp(id) {
     activeAppId = appRegistry.length > 0 ? appRegistry[0].id : null;
   }
   saveAppRegistry();
+  syncUrlBarRestoreHashIfPresent();
+  hideBackupQrPanel();
   updateConnButtonUi();
   renderAppRegistryList();
   if (activeAppId) {
@@ -340,6 +633,7 @@ function removeRegisteredApp(id) {
 
 function openGasUrlModal() {
   renderAppRegistryList();
+  hideBackupQrPanel();
   const inp = document.getElementById('gas-url-input');
   const nameInp = document.getElementById('gas-app-name-input');
   const msg = document.getElementById('gas-conn-msg');
@@ -377,7 +671,7 @@ async function saveAndTestGasUrl() {
   }
 
   try {
-    const pingData = await callGasApi('ping', [], validUrl);
+    const pingData = await callGasApi('ping', [], validUrl, { timeoutMs: 25000 });
     const fetchedName = (pingData && pingData.ssName) ? String(pingData.ssName).trim() : '';
 
     let existing = appRegistry.find(a => a.url === validUrl);
@@ -398,6 +692,8 @@ async function saveAndTestGasUrl() {
     }
 
     saveAppRegistry();
+    syncUrlBarRestoreHashIfPresent();
+    hideBackupQrPanel();
     updateConnButtonUi();
     renderAppRegistryList();
 
@@ -463,6 +759,8 @@ function clearSavedGasUrl() {
     localStorage.removeItem(ACTIVE_APP_ID_KEY);
     localStorage.removeItem(LEGACY_GAS_URL_KEY);
   } catch (e) {}
+  syncUrlBarRestoreHashIfPresent();
+  hideBackupQrPanel();
   renderAppRegistryList();
   updateConnButtonUi();
   const msg = document.getElementById('gas-conn-msg');
