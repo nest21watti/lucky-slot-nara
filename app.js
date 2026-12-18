@@ -1,17 +1,20 @@
 // =========================================================================
-// app.js : 打刻・Luckyスロット(ON/OFF・🎯天井＆フラッシュ・一括ロック)・2段階回転(通常/対面・紙吹雪反転対応)・6時間キャッシュ更新・時間設定3項目・ヘッダー色連動・確ボタン緑固定・E列リンク化・サウンド・🚨ロック・新規チームカラー記録(D列＆転記先A〜F列)・スロット履歴閲覧・自動更新カウントダウン・当日ログ検索・fixAllExistingData直接登録＆最新順タブ自動更新/手動再同期＆後BK
+// app.js (v1.3) : 打刻・Luckyスロット / ①A列カラー視認性UP / ②15秒タイムアウト自動復帰＆直後履歴照合 / ③軽量化フルセット(A:裏タブ描画省略・B:5分自動更新＆一覧更新ボタン・C:打刻1行差分反映＆旧GAS両対応) / ④復元用URL・QR連携
 // =========================================================================
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v1.2';  （空欄 '' のままならバージョン非表示）
+//   例：const APP_VERSION = 'v1.3';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
-const APP_VERSION = 'v1.2';
+const APP_VERSION = 'v1.3';
 const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
 
 const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
 const LOCAL_REEL_STYLE_KEY = 'NARA_SLOT_REEL_STYLE_FINAL_V1';
 const DEFAULT_SOUNDS = { spin: 'basic', ok: 'basic', win: 'basic', fanfare: 'basic', buzzer: 'basic' };
+
+// ③-B：自動同期は5分おきに軽量化（他端末の打刻をすぐ見たい時は「🔄 一覧更新」を押す）
+const AUTO_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
 // 新規チームカラー記録用パステル背景色（Code.gs と完全一致）
 const TEAM_COLOR_HEX = {
@@ -41,10 +44,12 @@ let activeSounds = loadLocalSounds();
 let activeReelStyle = loadLocalReelStyle();
 let currentReelSymbols = ['7', '7', '7'];
 
+// ③-A：表示中タブ追跡 ＆ 裏タブ描画省略フラグ
+let currentPage = 'scan'; // 'scan' | 'list'
+let dirtyTables = { scan: true, list: true };
+
 let isManualKb = false;
 let pollTimer = null;
-let pauseUntil = 0;
-let pauseCountdownTimer = null;
 let scanTimer = null;
 let lastScanStr = '';
 let lastScanTime = 0;
@@ -52,6 +57,7 @@ let isMuted = false;
 let isBusyOverlayVisible = false;
 let isSubmittingScan = false;
 let isRefreshingCache = false;
+let isRefreshingList = false;
 let isSlotInputLocked = false; // スロット回転中＋結果表示後ロック時間の一括ロックフラグ
 let screenRotationMode = 'normal'; // 'normal' | 'face'（2段階切替・起動時は通常）
 let logSearchQuery = ''; // 当日打刻ログの検索キーワード
@@ -107,7 +113,6 @@ window.onload = function() {
   renderAllReels(currentReelSymbols);
   renderSlotPowerState();
   applyScreenRotationUi();
-  updatePollButtonsUi();
   hideRecentTeamColorPanel();
 
   const initialName = (typeof getActiveAppDisplayName === 'function' && getActiveAppDisplayName())
@@ -147,9 +152,24 @@ function getConfiguredSlotCooldownMs() {
   return Math.round(clampSettingNumber(state.settings.slotCooldownMs, 300, 5000, 1000));
 }
 
-function getConfiguredPauseSeconds() {
-  if (!state.settings) return 15;
-  return Math.round(clampSettingNumber(state.settings.pauseSeconds, 5, 120, 15));
+// =========================================================================
+// ① A列（Status）項目別カラー判定（色違=マゼンタ / Event=青 / 両方=オレンジ / 取消=グレー）
+// =========================================================================
+function getStatusColorClass(statusVal, isTextMode) {
+  const st = String(statusVal || '').trim();
+  if (!st) return '';
+  const prefix = isTextMode ? 'st-text-' : 'st-';
+  if (st === '取消') return prefix + 'cancel';
+
+  const fLabel = (state.settings && state.settings.fLabel) || '色違';
+  const gLabel = (state.settings && state.settings.gLabel) || 'Event';
+  const hasF = !!(fLabel && st.indexOf(fLabel) !== -1);
+  const hasG = !!(gLabel && st.indexOf(gLabel) !== -1);
+
+  if (hasF && hasG) return prefix + 'fg';
+  if (hasF) return prefix + 'f';
+  if (hasG) return prefix + 'g';
+  return '';
 }
 
 // =========================================================================
@@ -231,7 +251,6 @@ function selectRecentTeamColor(teamKey) {
   recentTeamColorKey = teamKey;
   isUpdatingTeamColor = true;
   renderRecentTeamColorPanel();
-  pauseAutoRefreshTemporarily();
 
   callGasApi('setRowTeamColor', [targetRow, teamKey])
     .then(function(dash) {
@@ -253,7 +272,7 @@ function selectRecentTeamColor(teamKey) {
       renderRecentTeamColorPanel();
       const msg = String((err && err.message) ? err.message : err);
       if (msg.indexOf('未対応のアクション') !== -1) {
-        alert('接続先のGASが旧バージョンのため、チーム色記録に未対応です。\nGAS側の「コード.gs」をv1.2へ更新し、新バージョンでデプロイしてください。');
+        alert('接続先のGASが旧バージョンのため、チーム色記録に未対応です。\nGAS側の「Code.gs」を最新版へ更新し、新バージョンでデプロイしてください。');
       } else {
         showToast('⚠️ チーム色の記録に失敗: ' + msg);
       }
@@ -261,7 +280,6 @@ function selectRecentTeamColor(teamKey) {
 }
 
 function setEditRowTeamColor(rowNum, teamKey) {
-  pauseAutoRefreshTemporarily();
   showBusy('🎨 チーム色を更新中です...');
   callGasApi('setRowTeamColor', [rowNum, teamKey])
     .then(function(dash) {
@@ -277,7 +295,7 @@ function setEditRowTeamColor(rowNum, teamKey) {
       hideBusy();
       const msg = String((err && err.message) ? err.message : err);
       if (msg.indexOf('未対応のアクション') !== -1) {
-        alert('接続先のGASが旧バージョンのため、チーム色記録に未対応です。\nGAS側の「コード.gs」をv1.2へ更新し、新バージョンでデプロイしてください。');
+        alert('接続先のGASが旧バージョンのため、チーム色記録に未対応です。\nGAS側の「Code.gs」を最新版へ更新し、新バージョンでデプロイしてください。');
       } else {
         alert(msg);
       }
@@ -315,14 +333,14 @@ function cycleScreenRotation() {
 }
 
 // =========================================================================
-// 6時間キャッシュ一括最新化（起動時・アプリ切替時・手動2か所ボタン共通）
+// 6時間キャッシュ一括最新化（起動時・アプリ切替時・手動ボタン共通）
 // =========================================================================
 function setCacheRefreshButtonsUi(loading) {
   ['cache-refresh-btn-1', 'cache-refresh-btn-2'].forEach(id => {
     const b = document.getElementById(id);
     if (!b) return;
     b.disabled = !!loading;
-    b.innerText = loading ? '⏳ 更新中' : '🔄 最新化';
+    b.innerText = loading ? '⏳ 更新中' : '🔄 名簿更新';
   });
   const hero = document.getElementById('cache-refresh-hero-btn');
   if (hero) {
@@ -355,7 +373,7 @@ function refreshAllAppCaches(options) {
       const updatedAt = (res && res.updatedAt) ? res.updatedAt : '';
       const noteEl = document.getElementById('cache-status-note');
       if (noteEl) {
-        noteEl.innerText = `✅ 最終キャッシュ更新：${updatedAt}（名簿 ${memCnt}件 / 当選者 ${winCnt}件・最大6時間保持）`;
+        noteEl.innerText = `✅ 最終キャッシュ更新：${updatedAt}（名簿 ${memCnt}件 / 当選者 ${winCnt}件・最大6時間保持 / 自動同期は5分おき）`;
       }
       if (!opts.silent) {
         const prefix = opts.isBoot ? '✅ 最新化完了' : '🔄 キャッシュ更新完了';
@@ -658,7 +676,7 @@ function showToast(msg) {
   t.innerText = msg;
   t.className = 'show';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.className = ''; }, 2800);
+  toastTimer = setTimeout(() => { t.className = ''; }, 3000);
 }
 
 function isAnyModalOpen() {
@@ -688,15 +706,23 @@ function closeModal(id) {
   }
 }
 
+// ③-A：タブ切替時のみ裏タブの表を1回描画
 function switchPage(page) {
-  if (page !== 'scan' && typeof stopCameraQr === 'function' && typeof qrIsRunning !== 'undefined' && qrIsRunning) {
+  const nextPage = (page === 'list') ? 'list' : 'scan';
+  if (nextPage !== 'scan' && typeof stopCameraQr === 'function' && typeof qrIsRunning !== 'undefined' && qrIsRunning) {
     stopCameraQr();
   }
-  document.getElementById('page-scan').style.display = (page === 'scan') ? 'block' : 'none';
-  document.getElementById('page-list').style.display = (page === 'list') ? 'block' : 'none';
-  document.getElementById('nav-scan').className = 'nav-btn' + (page === 'scan' ? ' active' : '');
-  document.getElementById('nav-list').className = 'nav-btn' + (page === 'list' ? ' active' : '');
-  if (page === 'scan' && !isAlertLocked && !isManualKb) {
+  currentPage = nextPage;
+  document.getElementById('page-scan').style.display = (currentPage === 'scan') ? 'block' : 'none';
+  document.getElementById('page-list').style.display = (currentPage === 'list') ? 'block' : 'none';
+  document.getElementById('nav-scan').className = 'nav-btn' + (currentPage === 'scan' ? ' active' : '');
+  document.getElementById('nav-list').className = 'nav-btn' + (currentPage === 'list' ? ' active' : '');
+
+  if (dirtyTables[currentPage]) {
+    renderTables(currentPage);
+  }
+
+  if (currentPage === 'scan' && !isAlertLocked && !isManualKb) {
     focusScanInput();
     setTimeout(() => focusScanInput(), 60);
   }
@@ -743,7 +769,9 @@ function onLogSearchInput(val, source) {
   if (otherEl && otherEl.value !== logSearchQuery) {
     otherEl.value = logSearchQuery;
   }
-  renderTables();
+  dirtyTables.scan = true;
+  dirtyTables.list = true;
+  renderTables(currentPage);
 }
 
 function clearLogSearch(source) {
@@ -752,7 +780,9 @@ function clearLogSearch(source) {
   const listSearch = document.getElementById('log-search-list');
   if (scanSearch) { scanSearch.value = ''; scanSearch.blur(); }
   if (listSearch) { listSearch.value = ''; listSearch.blur(); }
-  renderTables();
+  dirtyTables.scan = true;
+  dirtyTables.list = true;
+  renderTables(currentPage);
   if (source === 'scan' && !isAlertLocked && !isManualKb) {
     setTimeout(() => focusScanInput(), 40);
   }
@@ -1031,7 +1061,132 @@ function handleAlertCardTap() {
 }
 
 // =========================================================================
-// 打刻送信（スロットON時は一括ロック／スロットOFF時は高速連続受付）
+// ② タイムアウト・通信エラー直後の「裏記録」自動確認ヘルパー
+// =========================================================================
+function buildScanCheckKeys(rawStr) {
+  const s = String(rawStr || '').trim()
+    .replace(/\u3000/g, ' ')
+    .replace(/[！-～]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  const keys = [];
+  const add = (v) => {
+    const k = String(v || '').trim().toLowerCase();
+    if (k && keys.indexOf(k) === -1) keys.push(k);
+  };
+  add(s);
+  const digits = s.replace(/[-\s]+/g, '');
+  if (/^\d{12}$/.test(digits)) add(digits);
+  const dl = s.match(/DlId(?:%3D|=)(\d{12})/i) || s.match(/(\d{12})/);
+  if (dl) add(dl[1]);
+  if (s.indexOf('@') !== -1) {
+    const afterAt = s.split('@').pop().trim();
+    if (afterAt) {
+      add(afterAt);
+      add('@' + afterAt);
+    }
+  }
+  return keys;
+}
+
+function findRowMatchingScan(rows, rawClean, prevMaxRowNum) {
+  const list = Array.isArray(rows) ? rows : [];
+  const keys = buildScanCheckKeys(rawClean);
+  if (keys.length === 0) return null;
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    const r = list[i];
+    if (!r || r.a === '取消') continue;
+    if (Number(r.rowNum) <= Number(prevMaxRowNum)) break;
+
+    const eKeys = buildScanCheckKeys(r.e);
+    const dKeys = buildScanCheckKeys(r.d);
+    const allRowKeys = eKeys.concat(dKeys);
+    for (let k = 0; k < keys.length; k++) {
+      if (allRowKeys.indexOf(keys[k]) !== -1) {
+        return r;
+      }
+    }
+  }
+  return null;
+}
+
+function verifyTimedOutScanInHistory(rawClean, prevMaxRowNum) {
+  if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) return;
+
+  callGasApi('getDashboardState', [''], null, { timeoutMs: 15000 })
+    .then(function(dash) {
+      if (!dash || dash.unchanged) return;
+      applyDashboard(dash);
+
+      // 次のスキャンがすでに始まっている場合は画面を上書きしない
+      if (isSubmittingScan || isSpinning) return;
+
+      const matched = findRowMatchingScan(dash.rows, rawClean, prevMaxRowNum);
+      const card = document.getElementById('recent-card');
+      const nameEl = document.getElementById('recent-name');
+      const notifEl = document.getElementById('recent-notif');
+      const hintEl = document.getElementById('alert-tap-hint');
+
+      if (matched) {
+        // 裏で記録完了していた！（再スキャンによる重複事故を防止）
+        const hasAlert = !!(matched.c && String(matched.c).indexOf('🚨') !== -1);
+        const slotNote = matched.h ? `\n🎰 スロット結果：${matched.h}` : '';
+
+        nameEl.innerText = matched.d || rawClean;
+        nameEl.className = 'recent-name' + (matched.isRed ? ' red' : '');
+
+        if (matched.isRed) {
+          showRecentTeamColorPanel(matched.rowNum, matched.d, getTeamKeyFromBg(matched.bgColor));
+        } else {
+          hideRecentTeamColorPanel();
+        }
+
+        if (hasAlert) {
+          card.className = 'recent-card unreg alert-flash';
+          notifEl.innerText = matched.c + slotNote + '\n（✅ 裏で記録済み・再スキャン不要）';
+          hintEl.innerText = '🔒 🚨確認後、枠を0.5秒以上あけて2回タップでロック解除';
+          engageAlertLock();
+          playTone('alert');
+        } else if (matched.c || matched.h) {
+          card.className = 'recent-card win';
+          notifEl.innerText = (matched.c ? (matched.c + '\n') : '') + '✅ 裏で記録完了していました（再スキャン不要）' + slotNote;
+          playTone('ok');
+        } else {
+          card.className = 'recent-card';
+          notifEl.innerText = '✅ 裏で記録完了していました（再スキャン不要）';
+          playTone('ok');
+        }
+
+        if (matched.h) {
+          const slotMsgEl = document.getElementById('slot-msg');
+          if (slotMsgEl) slotMsgEl.innerText = '✅ 裏で記録済み（スロット: ' + matched.h + '）';
+        }
+        showToast('✅ 裏で記録完了していました（再スキャン不要）');
+        if (typeof showCameraTopError === 'function') {
+          showCameraTopError('✅ 記録済みでした（再スキャン不要）', 3000);
+        }
+      } else {
+        // 未記録だった（安全に再スキャンを案内）
+        card.className = 'recent-card dup';
+        nameEl.innerText = '⚠️ 通信タイムアウト（未記録）';
+        nameEl.className = 'recent-name red';
+        notifEl.innerText = '履歴に記録されていません。\nもう一度スキャンしてください。';
+        showToast('⚠️ 未記録でした。もう一度スキャンしてください');
+        if (typeof showCameraTopError === 'function') {
+          showCameraTopError('⚠️ 未記録です。もう一度スキャンしてください', 3200);
+        }
+      }
+    })
+    .catch(function() {
+      if (isSubmittingScan || isSpinning) return;
+      const notifEl = document.getElementById('recent-notif');
+      if (notifEl) {
+        notifEl.innerText = '履歴自動確認も失敗しました。\n電波確認後「🔄 一覧更新」で確認してください。';
+      }
+    });
+}
+
+// =========================================================================
+// 打刻送信（②15秒タイムアウト＋直後履歴照合 / ③-C 1行差分返却＆旧GAS両対応）
 // =========================================================================
 function submitScan(rawVal) {
   clearTimeout(scanTimer);
@@ -1076,11 +1231,12 @@ function submitScan(rawVal) {
   // 次のスキャン開始時は前の新規3色パネルを一旦閉じて誤爆防止
   hideRecentTeamColorPanel();
 
+  const prevMaxRowNum = (state.rows || []).reduce((mx, r) => Math.max(mx, Number(r.rowNum) || 0), 0);
+
   isSubmittingScan = true;
   syncAllInputLockStates();
 
   getAudioCtx();
-  pauseAutoRefreshTemporarily();
 
   const slotEnabledNow = isSlotFeatureEnabled();
   if (slotEnabledNow) {
@@ -1094,7 +1250,8 @@ function submitScan(rawVal) {
   document.getElementById('recent-name').className = 'recent-name';
   document.getElementById('recent-notif').innerText = '';
 
-  callGasApi('addScanData', [clean])
+  // ③-C：{ deltaOnly: true } を渡す（v1.3 GASなら追加1行のみ返却／旧GASは従来どおり全行返却）
+  callGasApi('addScanData', [clean, { deltaOnly: true }])
     .then(function(res) {
       isSubmittingScan = false;
 
@@ -1106,6 +1263,11 @@ function submitScan(rawVal) {
       }
       if (!res.ok) {
         const errMsg = res.error || '登録できませんでした';
+        // 送信エラー時は連続ブロック即解除
+        lastScanStr = '';
+        lastScanTime = 0;
+        if (typeof resetDeviceScanDedup === 'function') resetDeviceScanDedup();
+
         if (slotEnabledNow) stopSlotImmediate(['❌', '❌', '❌'], errMsg);
         playTone('error');
         showToast('⚠️ ' + errMsg);
@@ -1122,7 +1284,10 @@ function submitScan(rawVal) {
         showCameraTopError('⚠️ すでに打刻済みです（重複）', 2800);
       }
 
-      if (res.dashboard) {
+      // ③-C：新GAS（追加1行のみ）と旧GAS（全行dashboard）の両対応
+      if (res.addedRow) {
+        applyDeltaScanRow(res);
+      } else if (res.dashboard) {
         applyDashboard(res.dashboard);
       }
 
@@ -1160,12 +1325,45 @@ function submitScan(rawVal) {
     .catch(function(err) {
       isSubmittingScan = false;
       isSlotInputLocked = false;
-      if (slotEnabledNow) stopSlotImmediate(['⚠️', '⚠️', '⚠️'], '通信エラー');
+
+      // ② エラー時は2.5秒の連続読み取りブロックを即解除（すぐ再スキャン可能に）
+      lastScanStr = '';
+      lastScanTime = 0;
+      if (typeof resetDeviceScanDedup === 'function') resetDeviceScanDedup();
+
+      const isTimeout = !!(err && err.isTimeout);
+      const errMsg = (err && err.message) ? err.message : String(err);
+
+      if (slotEnabledNow) {
+        stopSlotImmediate(
+          ['⚠️', '⚠️', '⚠️'],
+          isTimeout ? '⏱️ タイムアウト（履歴確認中...）' : '⚠️ 通信エラー（履歴確認中...）'
+        );
+      }
       playTone('error');
-      if (typeof showCameraTopError === 'function') showCameraTopError('⚠️ 通信エラー（再読取してください）', 3200);
+
+      const card = document.getElementById('recent-card');
+      const nameEl = document.getElementById('recent-name');
+      const notifEl = document.getElementById('recent-notif');
+      if (card) card.className = 'recent-card dup';
+      if (nameEl) {
+        nameEl.innerText = isTimeout ? '⏱️ 通信タイムアウト' : '⚠️ 通信エラー';
+        nameEl.className = 'recent-name red';
+      }
+      if (notifEl) {
+        notifEl.innerText = '最新履歴に記録されたか自動確認中です...\n履歴に名前が無ければ再スキャンしてください。';
+      }
+
+      showToast(isTimeout ? '⏱️ 通信タイムアウト：履歴を確認中...' : ('⚠️ ' + errMsg));
+      if (typeof showCameraTopError === 'function') {
+        showCameraTopError(isTimeout ? '⏱️ タイムアウト：履歴確認中...' : '⚠️ 通信エラー：履歴確認中...', 3400);
+      }
+
       syncAllInputLockStates();
-      alert('通信エラー: ' + (err.message || err));
       if (!isAlertLocked) focusScanInput();
+
+      // ② 直後に最新履歴を1回自動取得して「裏で記録済みか」を判定（重複誤爆を防止）
+      verifyTimedOutScanInHistory(clean, prevMaxRowNum);
     });
 }
 
@@ -1775,75 +1973,61 @@ function launchConfetti() {
 }
 
 // =========================================================================
-// 自動更新・カウントダウン一時停止（自動復帰）・ダッシュボード描画
+// ③-B：5分おき自動同期 ＆ 「🔄 一覧更新」ボタン ＆ ③-C 1行差分反映
 // =========================================================================
 function startPolling() {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    if (Date.now() < pauseUntil || window.isDropdownActive || isSubmittingScan || isSlotInputLocked || isRefreshingCache || isUpdatingTeamColor) return;
+    if (window.isDropdownActive || isSubmittingScan || isSlotInputLocked || isRefreshingCache || isRefreshingList || isUpdatingTeamColor) return;
     if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) return;
     fetchDashboard(false);
-  }, 5000);
+  }, AUTO_POLL_INTERVAL_MS);
 }
 
-function updatePollButtonsUi() {
-  const remainMs = pauseUntil - Date.now();
-  const isPausedNow = remainMs > 0;
-  const remainSec = isPausedNow ? Math.ceil(remainMs / 1000) : 0;
-  const label = isPausedNow ? `⏸️ 一時停止 (${remainSec}秒)` : '🟢 自動更新中';
-
-  ['poll-btn-1', 'poll-btn-2'].forEach(id => {
+function setListRefreshButtonsUi(loading) {
+  ['list-refresh-btn-1', 'list-refresh-btn-2'].forEach(id => {
     const b = document.getElementById(id);
     if (!b) return;
-    b.innerText = label;
-    b.className = 'poll-btn' + (isPausedNow ? ' paused' : '');
+    b.disabled = !!loading;
+    b.innerText = loading ? '⏳ 更新中...' : '🔄 一覧更新';
   });
 }
 
-function clearAutoRefreshPause(shouldFetchNow) {
-  pauseUntil = 0;
-  if (pauseCountdownTimer) {
-    clearInterval(pauseCountdownTimer);
-    pauseCountdownTimer = null;
+function triggerListRefresh() {
+  if (typeof getGasApiUrl === 'function' && !getGasApiUrl()) {
+    showToast('🔌 先にGAS接続先URLを設定してください');
+    if (typeof openGasUrlModal === 'function') openGasUrlModal();
+    return;
   }
-  updatePollButtonsUi();
-
-  if (shouldFetchNow && !window.isDropdownActive && !isSubmittingScan && !isSlotInputLocked && !isRefreshingCache && !isUpdatingTeamColor) {
-    if (typeof getGasApiUrl === 'function' && getGasApiUrl()) {
-      fetchDashboard(false);
-    }
+  if (isAlertLocked) {
+    notifyLockedScanAttempt();
+    return;
   }
-}
-
-function pauseAutoRefreshTemporarily() {
-  const sec = getConfiguredPauseSeconds();
-  pauseUntil = Date.now() + sec * 1000;
-  updatePollButtonsUi();
-
-  if (pauseCountdownTimer) {
-    clearInterval(pauseCountdownTimer);
-    pauseCountdownTimer = null;
+  if (isSubmittingScan || isSlotInputLocked || isSpinning) {
+    showToast('⏳ 打刻・スロット演出が終わってから押してください');
+    return;
   }
+  if (isRefreshingList || isRefreshingCache) return;
 
-  pauseCountdownTimer = setInterval(() => {
-    if (Date.now() >= pauseUntil) {
-      clearAutoRefreshPause(true);
-    } else {
-      updatePollButtonsUi();
-    }
-  }, 500);
-}
+  isRefreshingList = true;
+  setListRefreshButtonsUi(true);
 
-function togglePolling() {
-  if (Date.now() < pauseUntil) {
-    // カウントダウン中に押した場合は即座に自動更新へ復帰＋最新データ取得
-    clearAutoRefreshPause(false);
-    fetchDashboard(true);
-  } else {
-    // 自動更新中に押した場合は設定秒数だけ一時停止（0秒で自動復帰）
-    pauseAutoRefreshTemporarily();
-  }
-  if (!isAlertLocked) setTimeout(() => focusScanInput(), 40);
+  callGasApi('getDashboardState', [''])
+    .then(function(res) {
+      isRefreshingList = false;
+      setListRefreshButtonsUi(false);
+      if (res && !res.unchanged) {
+        applyDashboard(res);
+      }
+      const activeCount = (state.rows || []).filter(r => r.a !== '取消').length;
+      showToast(`✅ 一覧を最新化しました（打刻: ${activeCount}件）`);
+      if (!isAlertLocked) setTimeout(() => focusScanInput(), 40);
+    })
+    .catch(function(err) {
+      isRefreshingList = false;
+      setListRefreshButtonsUi(false);
+      showToast('⚠️ 一覧更新に失敗: ' + ((err && err.message) ? err.message : err));
+    });
 }
 
 function fetchDashboard(force) {
@@ -1860,6 +2044,52 @@ function fetchDashboard(force) {
         showToast('⚠️ データ取得失敗: ' + (err.message || err));
       }
     });
+}
+
+// ③-C：打刻レスポンスの追加1行だけを高速反映（全行描き直しゼロ）
+function applyDeltaScanRow(res) {
+  const added = res.addedRow;
+  if (!added) return;
+
+  if (!Array.isArray(state.rows)) state.rows = [];
+  const existIdx = state.rows.findIndex(r => Number(r.rowNum) === Number(added.rowNum));
+  if (existIdx !== -1) {
+    state.rows[existIdx] = added;
+  } else {
+    state.rows.push(added);
+  }
+
+  // 次の自動同期・一覧更新でサーバー側と確実に同期できるようハッシュをクリア
+  state.hash = '';
+  if (typeof res.pityStreak === 'number') state.pityStreak = res.pityStreak;
+  if (res.firstStampDisplay) state.firstStampDisplay = res.firstStampDisplay;
+  if (res.ssName) state.ssName = res.ssName;
+
+  const activeCount = (state.rows || []).filter(r => r.a !== '取消').length;
+  document.getElementById('count-pill-1').innerText = '打刻: ' + activeCount + '件';
+  document.getElementById('count-pill-2').innerText = '打刻: ' + activeCount + '件';
+  renderTransferStatusNote(activeCount);
+  syncRecentTeamPanelWithRows(state.rows);
+
+  // 裏タブ（list）は描画を省略し、タブ切替時まで保留
+  dirtyTables.list = true;
+
+  const isFiltering = (normalizeSearchText(logSearchQuery) !== '');
+  const scanTbody = document.getElementById('scan-tbody');
+  if (currentPage === 'scan' && !isFiltering && scanTbody && existIdx === -1) {
+    // すでにテーブル描画済みなら先頭に1行だけポンと挿し込む（超軽量）
+    const hasEmptyMsg = (scanTbody.children.length === 1 && scanTbody.querySelector('td[colspan]'));
+    if (hasEmptyMsg) {
+      scanTbody.innerHTML = buildLogTableRowHtml(added);
+    } else {
+      scanTbody.insertAdjacentHTML('afterbegin', buildLogTableRowHtml(added));
+    }
+    dirtyTables.scan = false;
+    updateLogSearchUi(state.rows.length, state.rows.length);
+  } else {
+    dirtyTables.scan = true;
+    renderTables(currentPage);
+  }
 }
 
 function applyDashboard(data) {
@@ -1897,14 +2127,25 @@ function applyDashboard(data) {
   document.getElementById('count-pill-2').innerText = '打刻: ' + activeCount + '件';
 
   updateFGTableHeaders();
-  renderTables();
+
+  // ③-A：両タブを要再描画にし、今開いているタブだけを描画（裏タブは切替時まで省略）
+  dirtyTables.scan = true;
+  dirtyTables.list = true;
+  renderTables(currentPage);
+
   renderDestLinks();
   renderCustomLinks();
   renderTransferStatusNote(activeCount);
   syncRecentTeamPanelWithRows(data.rows);
 
-  if (scanWrap) { scanWrap.scrollTop = scanScrollTop; scanWrap.scrollLeft = scanScrollLeft; }
-  if (listWrap) { listWrap.scrollTop = listScrollTop; listWrap.scrollLeft = listScrollLeft; }
+  if (currentPage === 'scan' && scanWrap) {
+    scanWrap.scrollTop = scanScrollTop;
+    scanWrap.scrollLeft = scanScrollLeft;
+  }
+  if (currentPage === 'list' && listWrap) {
+    listWrap.scrollTop = listScrollTop;
+    listWrap.scrollLeft = listScrollLeft;
+  }
   window.scrollTo(0, winY);
 }
 
@@ -1966,7 +2207,39 @@ function formatColECellHtml(rawE, truncatePlain) {
   return escapeHtml(disp);
 }
 
-function renderTables() {
+// 1行分のHTML生成（① A列カラー適用・③-C 先頭1行挿し込みと共通利用）
+function buildLogTableRowHtml(r) {
+  const trCls = (r.a === '取消') ? ' class="row-canceled"' : '';
+  const dCls = r.isRed ? ' class="td-red"' : '';
+  const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
+  const hasNotif = !!(r.c && r.c.trim() !== '');
+  const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
+  const stColorCls = getStatusColorClass(r.a, false);
+  const stSelClass = 'st-sel' + (stColorCls ? (' ' + stColorCls) : '');
+  const stSelect = `<select class="${stSelClass}" onfocus="window.isDropdownActive=true;" onblur="window.isDropdownActive=false; setTimeout(()=>{ if(!window.isDropdownActive && !isAlertLocked) focusScanInput(); }, 350);" onchange="window.isDropdownActive=false; onChangeStatus(${r.rowNum}, this.value, this)">${getStatusOptionsHtml(r.a)}</select>`;
+
+  // 「確」ボタンはチームカラーとの誤認防止のため緑（.done-btn.ok）で固定
+  let doneHtml = '';
+  if (hasNotif) {
+    const isConfirmed = (r.b === '確');
+    doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}" onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
+  }
+
+  return `<tr${trCls}>
+    <td>${stSelect}</td>
+    <td style="text-align:center;">${doneHtml}</td>
+    <td class="${nCls}">${escapeHtml(r.c)}</td>
+    <td${dCls}${dBgStyle}>${escapeHtml(r.d)}</td>
+    <td class="td-stamping" title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, true)}</td>
+    <td class="td-center">${escapeHtml(r.f)}</td>
+    <td class="td-center">${escapeHtml(r.g)}</td>
+    <td class="td-center">${escapeHtml(r.h)}</td>
+  </tr>`;
+}
+
+// ③-A：開いているタブの表だけを描画（一覧は全件表示のまま）
+function renderTables(targetPage) {
+  const page = targetPage || currentPage;
   const revRows = (state.rows || []).slice().reverse();
   const normQuery = normalizeSearchText(logSearchQuery);
   const normTokens = normQuery ? normQuery.split(/\s+/).filter(Boolean) : [];
@@ -1977,40 +2250,25 @@ function renderTables() {
   updateLogSearchUi(filteredRows.length, revRows.length);
 
   let rowsHtml = '';
-
   if (normTokens.length > 0 && filteredRows.length === 0) {
     rowsHtml = `<tr><td colspan="8" style="text-align:center; padding:16px; color:#64748b; font-weight:800; white-space:normal;">「${escapeHtml(logSearchQuery.trim())}」に一致する当日ログはありません</td></tr>`;
   } else {
-    filteredRows.forEach(r => {
-      const trCls = (r.a === '取消') ? ' class="row-canceled"' : '';
-      const dCls = r.isRed ? ' class="td-red"' : '';
-      const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
-      const hasNotif = !!(r.c && r.c.trim() !== '');
-      const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
-      const stSelect = `<select class="st-sel" onfocus="window.isDropdownActive=true;" onblur="window.isDropdownActive=false; setTimeout(()=>{ if(!window.isDropdownActive && !isAlertLocked) focusScanInput(); }, 350);" onchange="window.isDropdownActive=false; onChangeStatus(${r.rowNum}, this.value)">${getStatusOptionsHtml(r.a)}</select>`;
-
-      // 「確」ボタンはチームカラーとの誤認防止のため緑（.done-btn.ok）で固定
-      let doneHtml = '';
-      if (hasNotif) {
-        const isConfirmed = (r.b === '確');
-        doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}" onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
-      }
-
-      rowsHtml += `<tr${trCls}>
-        <td>${stSelect}</td>
-        <td style="text-align:center;">${doneHtml}</td>
-        <td class="${nCls}">${escapeHtml(r.c)}</td>
-        <td${dCls}${dBgStyle}>${escapeHtml(r.d)}</td>
-        <td class="td-stamping" title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, true)}</td>
-        <td class="td-center">${escapeHtml(r.f)}</td>
-        <td class="td-center">${escapeHtml(r.g)}</td>
-        <td class="td-center">${escapeHtml(r.h)}</td>
-      </tr>`;
-    });
+    const parts = [];
+    for (let i = 0; i < filteredRows.length; i++) {
+      parts.push(buildLogTableRowHtml(filteredRows[i]));
+    }
+    rowsHtml = parts.join('');
   }
 
-  document.getElementById('scan-tbody').innerHTML = rowsHtml;
-  document.getElementById('list-tbody').innerHTML = rowsHtml;
+  if (page === 'scan') {
+    const scanTbody = document.getElementById('scan-tbody');
+    if (scanTbody) scanTbody.innerHTML = rowsHtml;
+    dirtyTables.scan = false;
+  } else {
+    const listTbody = document.getElementById('list-tbody');
+    if (listTbody) listTbody.innerHTML = rowsHtml;
+    dirtyTables.list = false;
+  }
 }
 
 function renderDestLinks() {
@@ -2043,8 +2301,11 @@ function renderCustomLinks() {
   }).join('');
 }
 
-function onChangeStatus(rowNum, val) {
-  pauseAutoRefreshTemporarily();
+function onChangeStatus(rowNum, val, selectEl) {
+  if (selectEl) {
+    const cls = getStatusColorClass(val, false);
+    selectEl.className = 'st-sel' + (cls ? (' ' + cls) : '');
+  }
   showBusy('⏳ ステータス更新中...');
   callGasApi('updateRowStatus', [rowNum, val])
     .then(function(dash) {
@@ -2060,7 +2321,6 @@ function onChangeStatus(rowNum, val) {
 }
 
 function onToggleDone(rowNum) {
-  pauseAutoRefreshTemporarily();
   showBusy('⏳ 確認フラグ更新中...');
   callGasApi('toggleRowDone', [rowNum])
     .then(function(dash) {
@@ -2109,8 +2369,9 @@ function openFullLogModal() {
   const rev = (state.rows || []).slice().reverse();
   document.getElementById('full-tbody').innerHTML = rev.map(r => {
     const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
+    const stTxtCls = getStatusColorClass(r.a, true);
     return `<tr>
-      <td>${r.rowNum}</td><td>${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td>
+      <td>${r.rowNum}</td><td class="${stTxtCls}">${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td>
       <td class="td-notif${(r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : ''}">${escapeHtml(r.c)}</td>
       <td class="${r.isRed ? 'td-red' : ''}"${dBgStyle}>${escapeHtml(r.d)}</td>
       <td title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, false)}</td>
@@ -2142,7 +2403,7 @@ function openSlotHistoryModal() {
       document.getElementById('slot-hist-limit-note').innerText = '';
       if (msg.indexOf('未対応のアクション') !== -1) {
         document.getElementById('slot-hist-tbody').innerHTML =
-          '<tr><td colspan="3" style="white-space:normal; padding:16px; color:#dc2626; font-weight:bold; line-height:1.5;">この接続先のGASが旧バージョンのため、スロット履歴取得に未対応です。<br>GAS側の「コード.gs」を最新版へ更新し、新バージョンでデプロイしてください。</td></tr>';
+          '<tr><td colspan="3" style="white-space:normal; padding:16px; color:#dc2626; font-weight:bold; line-height:1.5;">この接続先のGASが旧バージョンのため、スロット履歴取得に未対応です。<br>GAS側の「Code.gs」を最新版へ更新し、新バージョンでデプロイしてください。</td></tr>';
       } else {
         document.getElementById('slot-hist-tbody').innerHTML =
           `<tr><td colspan="3" style="white-space:normal; padding:16px; color:#dc2626; font-weight:bold;">エラー: ${escapeHtml(msg)}</td></tr>`;
@@ -2289,12 +2550,11 @@ function openSettingsModal() {
   document.getElementById('set-jackpotTarget').value = s.jackpotTarget;
   document.getElementById('set-penaltyMode').value = s.penaltyMode;
 
-  // 時間・スピード設定3項目（秒単位）
+  // 時間・スピード設定（秒単位）
   const delaySec = Math.round((getConfiguredSlotDelayMs() / 1000) * 10) / 10;
   const cooldownSec = Math.round((getConfiguredSlotCooldownMs() / 1000) * 10) / 10;
   document.getElementById('set-slotDelaySec').value = delaySec;
   document.getElementById('set-slotCooldownSec').value = cooldownSec;
-  document.getElementById('set-pauseSeconds').value = getConfiguredPauseSeconds();
 
   document.getElementById('set-fLabel').value = s.fLabel;
   document.getElementById('set-gLabel').value = s.gLabel;
@@ -2337,11 +2597,11 @@ function saveSettingsFromModal() {
   }
   if (hlHex.charAt(0) !== '#') hlHex = '#' + hlHex;
 
-  // 時間・スピード設定3項目 ＆ 天井人数（下限〜上限ガード適用）
+  // 時間・スピード設定 ＆ 天井人数（下限〜上限ガード適用）
   const clampedPityCount = Math.round(clampSettingNumber(document.getElementById('set-pityCount').value, 0, 100, 0));
   const clampedDelaySec = clampSettingNumber(document.getElementById('set-slotDelaySec').value, 0, 5, 0);
   const clampedCooldownSec = clampSettingNumber(document.getElementById('set-slotCooldownSec').value, 0.3, 5, 1.0);
-  const clampedPauseSec = Math.round(clampSettingNumber(document.getElementById('set-pauseSeconds').value, 5, 120, 15));
+  const keepPauseSec = (state.settings && typeof state.settings.pauseSeconds === 'number') ? state.settings.pauseSeconds : 15;
 
   const payload = {
     highlightColor: hlHex.toLowerCase(),
@@ -2370,7 +2630,7 @@ function saveSettingsFromModal() {
     penaltyMode: document.getElementById('set-penaltyMode').value,
     slotDelayMs: Math.round(clampedDelaySec * 1000),
     slotCooldownMs: Math.round(clampedCooldownSec * 1000),
-    pauseSeconds: clampedPauseSec,
+    pauseSeconds: keepPauseSec,
     fLabel: document.getElementById('set-fLabel').value,
     gLabel: document.getElementById('set-gLabel').value,
     customLinks: customLinks,
