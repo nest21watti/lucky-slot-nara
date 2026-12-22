@@ -1,16 +1,17 @@
 // =========================================================================
-// app.js (v1.3) : 打刻・Luckyスロット / ①A列カラー視認性UP / ②15秒タイムアウト自動復帰＆直後履歴照合 / ③軽量化フルセット(A:裏タブ描画省略・B:5分自動更新＆一覧更新ボタン・C:打刻1行差分反映＆旧GAS両対応) / ④復元用URL・QR連携
+// app.js (奈良版 v1.3.2) : 打刻・Luckyスロット / ①A列カラー視認性UP / ②15秒タイムアウト自動復帰＆直後履歴照合 / ③軽量化フルセット(A:裏タブ描画省略・B:5分自動更新＆一覧更新ボタン・C:打刻1行差分反映＆旧GAS両対応) / ④復元用URL・QR連携 / ⑤ナイトモード切替＆端末記憶
 // =========================================================================
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v1.3';  （空欄 '' のままならバージョン非表示）
+//   例：const APP_VERSION = 'v1.3.2';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
-const APP_VERSION = 'v1.3';
+const APP_VERSION = 'v1.3.2';
 const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
 
 const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
 const LOCAL_REEL_STYLE_KEY = 'NARA_SLOT_REEL_STYLE_FINAL_V1';
+const LOCAL_THEME_KEY = 'DAKOKUGO_THEME_MODE_V1';
 const DEFAULT_SOUNDS = { spin: 'basic', ok: 'basic', win: 'basic', fanfare: 'basic', buzzer: 'basic' };
 
 // ③-B：自動同期は5分おきに軽量化（他端末の打刻をすぐ見たい時は「🔄 一覧更新」を押す）
@@ -42,6 +43,7 @@ let state = {
 };
 let activeSounds = loadLocalSounds();
 let activeReelStyle = loadLocalReelStyle();
+let activeThemeMode = loadLocalThemeMode();
 let currentReelSymbols = ['7', '7', '7'];
 
 // ③-A：表示中タブ追跡 ＆ 裏タブ描画省略フラグ
@@ -106,6 +108,7 @@ let winnerCellStore = {};
 let winnerColHeaderStore = {};
 
 window.onload = function() {
+  applyThemeModeUi();
   if (typeof initDeviceLayer === 'function') initDeviceLayer();
   initAudioUnlockListeners();
   initScanListeners();
@@ -329,6 +332,36 @@ function cycleScreenRotation() {
     applyScreenRotationUi();
     showToast('🔁 通常表示に戻しました');
   }
+  if (!isAlertLocked) setTimeout(() => focusScanInput(), 60);
+}
+
+// =========================================================================
+// 🌙 ナイトモード（ダークモード）切替 ＆ 端末ごと記憶
+// =========================================================================
+function loadLocalThemeMode() {
+  try {
+    return (localStorage.getItem(LOCAL_THEME_KEY) === 'dark') ? 'dark' : 'light';
+  } catch (e) {}
+  return 'light';
+}
+
+function applyThemeModeUi() {
+  const isDark = (activeThemeMode === 'dark');
+  document.documentElement.classList.toggle('dark-mode', isDark);
+
+  const btn = document.getElementById('theme-btn');
+  if (btn) {
+    btn.innerText = isDark ? '☀️' : '🌙';
+    btn.classList.toggle('is-dark', isDark);
+    btn.title = isDark ? 'ライトモードへ切替' : 'ナイトモードへ切替';
+  }
+}
+
+function toggleThemeMode() {
+  activeThemeMode = (activeThemeMode === 'dark') ? 'light' : 'dark';
+  try { localStorage.setItem(LOCAL_THEME_KEY, activeThemeMode); } catch (e) {}
+  applyThemeModeUi();
+  showToast(activeThemeMode === 'dark' ? '🌙 ナイトモードONにしました' : '☀️ ライトモードに戻しました');
   if (!isAlertLocked) setTimeout(() => focusScanInput(), 60);
 }
 
@@ -2483,7 +2516,7 @@ function renderSlotHistoryModal() {
     return `<tr${trCls}>
       <td style="font-weight:800;">${escapeHtml(it.name)}</td>
       <td class="${winCls}">${escapeHtml(winDisp)}</td>
-      <td style="font-size:0.76rem; color:#475569;">${escapeHtml(it.lastAt)}</td>
+      <td class="hist-time-cell" style="font-size:0.76rem; color:#475569;">${escapeHtml(it.lastAt)}</td>
     </tr>`;
   }).join('');
 }
@@ -2965,15 +2998,15 @@ function renderWinnerEditor(data) {
         : col.items.map(it => {
             const key = it.row + '_' + it.col;
             const bgVal = it.highlighted ? escapeHtml(it.bgColor) : '#ffffff';
-            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:5px 6px; margin-bottom:4px; border-radius:6px; border:1px solid #cbd5e1; background:${bgVal};">
-              <span style="font-size:0.84rem; font-weight:bold; word-break:break-all; color:#0f172a;">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
+            return `<div class="w-card-item${it.highlighted ? ' is-highlighted' : ''}" style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:5px 6px; margin-bottom:4px; border-radius:6px; border:1px solid #cbd5e1; background:${bgVal};">
+              <span class="w-card-item-txt" style="font-size:0.84rem; font-weight:bold; word-break:break-all; color:#0f172a;">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
               <div style="display:flex; gap:4px; flex-shrink:0;">
                 <button type="button" class="w-mini-act" onclick="editWinnerByKey('${key}')">編集</button>
                 <button type="button" class="w-mini-act del" onclick="deleteWinnerByKey('${key}')">削除</button>
               </div></div>`;
           }).join('');
-      return `<div id="w-col-anchor-${col.col}" style="margin-bottom:10px; padding:8px; background:#f8fafc; border-radius:8px; border:1px solid #cbd5e1;">
-        <div style="font-weight:900; font-size:0.86rem; color:#1e3a8a; margin-bottom:6px;">${letter}列：${escapeHtml(col.header)}（${col.items.length}件）</div>
+      return `<div id="w-col-anchor-${col.col}" class="w-card-group" style="margin-bottom:10px; padding:8px; background:#f8fafc; border-radius:8px; border:1px solid #cbd5e1;">
+        <div class="w-card-head" style="font-weight:900; font-size:0.86rem; color:#1e3a8a; margin-bottom:6px;">${letter}列：${escapeHtml(col.header)}（${col.items.length}件）</div>
         ${itemsHtml}
         <button type="button" class="w-add-cell-btn" style="margin-top:4px;" onclick="addWinnerToCol(${nextRow}, ${col.col})">＋ この列に追加</button>
       </div>`;
