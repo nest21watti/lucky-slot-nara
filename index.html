@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <!-- ★ブラウザのタブ名（必要時に書き換え） -->
 <title>Pokémon GO 奈良 打刻Web Luckyスロット</title>
+<script>
+try {
+  if (localStorage.getItem('DAKOKUGO_THEME_MODE_V1') === 'dark') {
+    document.documentElement.classList.add('dark-mode');
+  }
+} catch (e) {}
+</script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 <style>
@@ -34,7 +41,7 @@ body.flip-face .face-flip-zone .recent-card {
   margin-bottom: 0;
 }
 
-/* ヘッダー＆接続・回転ボタン（ホストの確認済み背景色と自動連動） */
+/* ヘッダー＆接続・ナイトモード・回転ボタン（ホストの確認済み背景色と自動連動） */
 .top-header {
   display: flex; justify-content: space-between; align-items: center; gap: 6px;
   background: #1e3a8a; color: #ffffff;
@@ -45,16 +52,22 @@ body.flip-face .face-flip-zone .recent-card {
 .top-header.light-bg { color: #0f172a; }
 .top-title { font-size: 0.92rem; font-weight: 800; line-height: 1.25; flex: 1; min-width: 0; word-break: break-word; }
 .header-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.theme-btn,
 .rotate-btn {
   background: rgba(255,255,255,0.2); color: inherit;
   border: 1px solid rgba(255,255,255,0.45); border-radius: 8px;
   padding: 4px 8px; font-size: 0.82rem; font-weight: 800;
   cursor: pointer; white-space: nowrap; line-height: 1.2;
 }
+.top-header.light-bg .theme-btn,
 .top-header.light-bg .rotate-btn {
   background: rgba(255,255,255,0.78);
   border-color: rgba(15,23,42,0.28);
   color: #0f172a;
+}
+.theme-btn.is-dark,
+.top-header.light-bg .theme-btn.is-dark {
+  background: #1e293b; border-color: #94a3b8; color: #fde047;
 }
 .rotate-btn.mode-face,
 .top-header.light-bg .rotate-btn.mode-face {
@@ -971,6 +984,554 @@ table.winner-grid-table td.col-row-num {
 #confetti-canvas {
   position: fixed; inset: 0; pointer-events: none; z-index: 8500;
 }
+
+/* =========================================================================
+   🌙 ナイトモード（ダークモード：端末ごとに localStorage 記憶）
+   ========================================================================= */
+html.dark-mode,
+html.dark-mode body {
+  background: #0f172a;
+  color: #f1f5f9;
+}
+html.dark-mode body.flip-face .face-flip-zone {
+  background: rgba(234, 179, 8, 0.14);
+}
+html.dark-mode .top-header {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+html.dark-mode .top-header.light-bg {
+  filter: brightness(0.86);
+}
+html.dark-mode .nav-btn {
+  background: #1e293b;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+html.dark-mode .nav-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #60a5fa;
+}
+html.dark-mode .scan-box {
+  background: #1e293b;
+  border-color: #3b82f6;
+}
+html.dark-mode .scan-box.alert-locked {
+  background: #450a0a;
+  border-color: #ef4444;
+}
+html.dark-mode .scan-input {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #475569;
+}
+html.dark-mode .scan-input::placeholder {
+  color: #64748b;
+}
+html.dark-mode .scan-input:focus {
+  background: #172554;
+  border-color: #60a5fa;
+}
+html.dark-mode .scan-input:disabled {
+  background: #450a0a;
+  color: #fecaca;
+  border-color: #f87171;
+  -webkit-text-fill-color: #fecaca;
+}
+html.dark-mode .kb-btn {
+  background: #334155;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+html.dark-mode .kb-btn.on {
+  background: #d97706;
+  color: #ffffff;
+  border-color: #f59e0b;
+}
+html.dark-mode .tool-btn {
+  background: #334155;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+html.dark-mode .nfc-status-bar {
+  background: #052e16;
+  border-color: #16a34a;
+  color: #86efac;
+}
+html.dark-mode .reel:not(.legacy-base) {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #f59e0b;
+}
+html.dark-mode .recent-card {
+  background: #1e293b;
+  border-color: #475569;
+}
+html.dark-mode .recent-card.win {
+  background: #422006;
+  border-color: #eab308;
+}
+html.dark-mode .recent-card.dup {
+  background: #450a0a;
+  border-color: #ef4444;
+}
+html.dark-mode .recent-card.unreg {
+  background: #431407;
+  border-color: #f97316;
+}
+html.dark-mode .recent-label {
+  color: #94a3b8;
+}
+html.dark-mode .recent-name {
+  color: #f8fafc;
+}
+html.dark-mode .recent-name.red {
+  color: #f87171;
+}
+html.dark-mode .recent-notif {
+  color: #34d399;
+}
+html.dark-mode .recent-card.win .recent-notif {
+  color: #fde047;
+}
+html.dark-mode .recent-card.dup .recent-notif {
+  color: #fca5a5;
+}
+html.dark-mode .recent-card.unreg .recent-notif {
+  color: #fdba74;
+}
+html.dark-mode .recent-card.alert-flash .recent-label,
+html.dark-mode .recent-card.alert-flash .recent-name {
+  color: #0f172a;
+}
+html.dark-mode .recent-card.alert-flash .recent-notif {
+  color: #991b1b;
+}
+html.dark-mode .team-color-panel {
+  background: #1e293b;
+  border-color: #ea580c;
+}
+html.dark-mode .team-color-head {
+  color: #fdba74;
+}
+html.dark-mode .team-color-state {
+  color: #cbd5e1;
+}
+html.dark-mode .team-btn.team-clear {
+  background: #334155;
+  border-color: #64748b;
+  color: #e2e8f0;
+}
+html.dark-mode .team-btn.is-selected {
+  box-shadow: 0 0 0 3px #f8fafc;
+  border-color: #f8fafc;
+}
+html.dark-mode .list-refresh-btn {
+  background: #064e3b;
+  border-color: #10b981;
+  color: #a7f3d0;
+}
+html.dark-mode .cache-mini-btn {
+  background: #0c4a6e;
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+html.dark-mode .count-pill {
+  color: #cbd5e1;
+}
+html.dark-mode .log-search-bar {
+  background: #1e293b;
+  border-color: #475569;
+}
+html.dark-mode .log-search-bar.is-filtering {
+  background: #422006;
+  border-color: #eab308;
+}
+html.dark-mode .log-search-icon {
+  color: #94a3b8;
+}
+html.dark-mode .log-search-input {
+  color: #f8fafc;
+}
+html.dark-mode .log-search-input::placeholder {
+  color: #64748b;
+}
+html.dark-mode .log-search-count {
+  color: #fde047;
+}
+html.dark-mode .log-search-clear {
+  background: #334155;
+  border-color: #64748b;
+  color: #f1f5f9;
+}
+html.dark-mode .table-wrap {
+  background: #1e293b;
+  border-color: #334155;
+}
+html.dark-mode th {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-bottom-color: #475569;
+  border-right-color: #334155;
+}
+html.dark-mode td {
+  color: #f1f5f9;
+  border-bottom-color: #334155;
+  border-right-color: #334155;
+}
+html.dark-mode td[style*="background"] {
+  color: #0f172a;
+  font-weight: 800;
+}
+html.dark-mode td.td-red {
+  color: #f87171;
+}
+html.dark-mode td.td-red[style*="background"] {
+  color: #b91c1c;
+}
+html.dark-mode .td-notif {
+  color: #fbbf24;
+}
+html.dark-mode .td-notif.alert {
+  color: #f87171;
+}
+html.dark-mode .td-stamping {
+  color: #94a3b8;
+}
+html.dark-mode .td-stamping a {
+  color: #60a5fa !important;
+}
+html.dark-mode .row-canceled {
+  background: #0f172a;
+}
+html.dark-mode select.st-sel {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+html.dark-mode select.st-sel.st-f {
+  color: #f472b6;
+  background: #500724;
+  border-color: #ec4899;
+}
+html.dark-mode select.st-sel.st-g {
+  color: #60a5fa;
+  background: #172554;
+  border-color: #3b82f6;
+}
+html.dark-mode select.st-sel.st-fg {
+  color: #fb923c;
+  background: #431407;
+  border-color: #f97316;
+}
+html.dark-mode select.st-sel.st-cancel {
+  color: #94a3b8;
+  background: #1e293b;
+  border-color: #475569;
+}
+html.dark-mode .st-text-f { color: #f472b6; }
+html.dark-mode .st-text-g { color: #60a5fa; }
+html.dark-mode .st-text-fg { color: #fb923c; }
+html.dark-mode .st-text-cancel { color: #94a3b8; }
+html.dark-mode .done-btn {
+  background: #334155;
+  color: #e2e8f0;
+  border-color: #64748b;
+}
+html.dark-mode .done-btn.ok {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #22c55e;
+}
+html.dark-mode .section-card {
+  background: #1e293b;
+  border-color: #334155;
+}
+html.dark-mode .section-title {
+  color: #93c5fd;
+  border-bottom-color: #334155;
+}
+html.dark-mode .btn-sub {
+  background: #334155;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+html.dark-mode .cache-status-note,
+html.dark-mode .step-sub-label,
+html.dark-mode .form-help,
+html.dark-mode .settings-ver-foot {
+  color: #94a3b8;
+}
+html.dark-mode .transfer-status-note {
+  background: #172554;
+  border-color: #1d4ed8;
+  color: #bfdbfe;
+}
+html.dark-mode .transfer-status-note.is-done {
+  background: #052e16;
+  border-color: #16a34a;
+  color: #86efac;
+}
+html.dark-mode .confirm-warning-box {
+  background: #451a03;
+  border-color: #ef4444;
+  color: #fecaca;
+}
+html.dark-mode .confirm-warning-title {
+  color: #fca5a5;
+}
+html.dark-mode .mini-btn {
+  background: #1e3a8a;
+  color: #dbeafe;
+  border-color: #3b82f6;
+}
+html.dark-mode .mini-btn.link-btn {
+  background: #064e3b;
+  color: #a7f3d0;
+  border-color: #10b981;
+}
+html.dark-mode .custom-link-btn {
+  background: #2e1065;
+  color: #ddd6fe;
+  border-color: #8b5cf6;
+}
+html.dark-mode .modal-card {
+  background: #1e293b;
+  color: #f1f5f9;
+  border: 1px solid #334155;
+}
+html.dark-mode .modal-head {
+  border-bottom-color: #334155;
+}
+html.dark-mode .modal-head h3 {
+  color: #93c5fd;
+}
+html.dark-mode .close-x {
+  background: #334155;
+  color: #f1f5f9;
+}
+html.dark-mode .form-row label {
+  color: #e2e8f0;
+}
+html.dark-mode .form-row input,
+html.dark-mode .form-row select {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #475569;
+}
+html.dark-mode .time-settings-box,
+html.dark-mode .sound-config-box,
+html.dark-mode .color-pick-row {
+  background: #0f172a;
+  border-color: #334155;
+}
+html.dark-mode .time-settings-title {
+  color: #93c5fd;
+}
+html.dark-mode .sound-preset-bar {
+  border-bottom-color: #334155;
+}
+html.dark-mode .sound-preset-btn {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+html.dark-mode .sound-preset-btn.legacy-btn {
+  background: #451a03;
+  color: #fde68a;
+  border-color: #d97706;
+}
+html.dark-mode .sound-config-row span {
+  color: #e2e8f0;
+}
+html.dark-mode .sound-config-row select {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #475569;
+}
+html.dark-mode .sound-preview-btn {
+  background: #1e3a8a;
+  color: #dbeafe;
+  border-color: #3b82f6;
+}
+html.dark-mode .app-switch-item {
+  background: #0f172a;
+  border-color: #334155;
+}
+html.dark-mode .app-switch-item.active {
+  background: #172554;
+  border-color: #3b82f6;
+}
+html.dark-mode .app-switch-name {
+  color: #f8fafc;
+}
+html.dark-mode .app-switch-sub {
+  color: #94a3b8;
+}
+html.dark-mode .app-mini-act {
+  background: #334155;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+html.dark-mode .app-mini-act.del {
+  background: #450a0a;
+  color: #fca5a5;
+  border-color: #b91c1c;
+}
+html.dark-mode .modal-divider {
+  border-top-color: #334155;
+}
+html.dark-mode .backup-restore-box {
+  background: #052e16;
+  border-color: #16a34a;
+}
+html.dark-mode .backup-restore-title {
+  color: #86efac;
+}
+html.dark-mode .backup-restore-desc {
+  color: #bbf7d0;
+}
+html.dark-mode .backup-qr-panel {
+  background: #0f172a;
+  border-color: #16a34a;
+}
+html.dark-mode .backup-qr-meta {
+  color: #cbd5e1;
+}
+html.dark-mode .conn-note {
+  background: #172554;
+  border-color: #1d4ed8;
+  color: #bfdbfe;
+}
+html.dark-mode .conn-status-msg:not(:empty) {
+  background: #e2e8f0;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+html.dark-mode .hist-summary-bar {
+  background: #422006;
+  border-color: #ca8a04;
+  color: #fef08a;
+}
+html.dark-mode .hist-limit-note {
+  color: #cbd5e1;
+}
+html.dark-mode .hist-sort-btn {
+  background: #0f172a;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+html.dark-mode .hist-sort-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #60a5fa;
+}
+html.dark-mode .hist-row-reached {
+  background: #422006;
+}
+html.dark-mode .hist-wins-reached {
+  color: #fde047;
+}
+html.dark-mode .hist-time-cell {
+  color: #94a3b8 !important;
+}
+html.dark-mode .edit-log-card {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+html.dark-mode .edit-log-card[style*="background"] {
+  color: #0f172a;
+}
+html.dark-mode .edit-log-card[style*="background"] .td-red {
+  color: #b91c1c;
+}
+html.dark-mode .edit-log-card[style*="background"] .edit-team-label {
+  color: #334155;
+}
+html.dark-mode .edit-log-card input[type="text"] {
+  background: #1e293b !important;
+  color: #f8fafc !important;
+  border-color: #475569 !important;
+}
+html.dark-mode .edit-team-row {
+  border-top-color: #334155;
+}
+html.dark-mode .edit-team-label {
+  color: #cbd5e1;
+}
+html.dark-mode .edit-team-btn.team-clear {
+  background: #334155;
+  border-color: #64748b;
+  color: #e2e8f0;
+}
+html.dark-mode .edit-team-btn.is-selected {
+  box-shadow: 0 0 0 2px #f8fafc;
+  border-color: #f8fafc;
+}
+html.dark-mode .winner-stats {
+  background: #064e3b;
+  color: #a7f3d0;
+}
+html.dark-mode .jump-pill {
+  background: #134e4a;
+  color: #99f6e4;
+  border-color: #0f766e;
+}
+html.dark-mode .winner-table-wrap {
+  background: #1e293b;
+  border-color: #334155;
+}
+html.dark-mode table.winner-grid-table td {
+  background: #1e293b;
+  border-right-color: #334155;
+  border-bottom-color: #334155;
+  color: #f1f5f9;
+}
+html.dark-mode table.winner-grid-table td[style*="#fafafa"] {
+  background: #0f172a !important;
+}
+html.dark-mode table.winner-grid-table td.col-row-num {
+  background: #0f172a;
+  color: #94a3b8;
+}
+html.dark-mode .w-cell-txt {
+  color: #f1f5f9;
+}
+html.dark-mode table.winner-grid-table td[style*="background"]:not([style*="#fafafa"]) .w-cell-txt {
+  color: #0f172a;
+}
+html.dark-mode .w-card-group {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+}
+html.dark-mode .w-card-head {
+  color: #93c5fd !important;
+}
+html.dark-mode .w-card-item:not(.is-highlighted) {
+  background: #1e293b !important;
+  border-color: #475569 !important;
+}
+html.dark-mode .w-card-item:not(.is-highlighted) .w-card-item-txt {
+  color: #f1f5f9 !important;
+}
+html.dark-mode .w-card-item.is-highlighted .w-card-item-txt {
+  color: #0f172a !important;
+}
+html.dark-mode .w-add-cell-btn {
+  background: #0f172a;
+  color: #cbd5e1;
+  border-color: #475569;
+}
+html.dark-mode .busy-box {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #475569;
+}
+html.dark-mode #toast {
+  background: rgba(248, 250, 252, 0.96);
+  color: #0f172a;
+}
 </style>
 </head>
 <body>
@@ -986,6 +1547,7 @@ table.winner-grid-table td.col-row-num {
       <!-- ★初期タイトル（読み込み前のみ表示。接続後はシート名＋app.jsのAPP_VERSIONで自動上書き） -->
       <div class="top-title" id="header-ss-name">Pokémon GO 奈良 打刻Web Luckyスロット</div>
       <div class="header-right">
+        <button type="button" id="theme-btn" class="theme-btn" onclick="toggleThemeMode()" title="ライト / ナイトモード切替">🌙</button>
         <button type="button" id="rotate-btn" class="rotate-btn" onclick="cycleScreenRotation()" title="画面回転切替（通常 / 対面）">🔁</button>
         <button type="button" id="conn-btn" class="conn-btn" onclick="openGasUrlModal()">🔌 接続</button>
       </div>
@@ -1536,6 +2098,6 @@ table.winner-grid-table td.col-row-num {
 
 <!-- ★将来バージョンアップ時に ?v= の後ろを変えると全端末のキャッシュが自動切替されます -->
 <script src="device.js?v=5"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
