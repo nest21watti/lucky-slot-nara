@@ -1,11 +1,54 @@
 // =========================================================================
-// device.js : 複数GASアプリ切替 / ④復元用URL・QR(キャッシュクリア対策) / GAS API通信(②打刻15秒・重い処理60秒タイムアウト) / カメラQR / Web NFC
+// device.js (打刻でGO Luckyスロット v1.3.3 共通版)
+// 複数GASアプリ切替 / 復元用URL・QR / GAS API通信(打刻15秒・重い処理60秒タイムアウト) / カメラQR / Web NFC
+// URLパス自動判定（lucky-slot-nara: NARA_系維持 / その他: DAKOKU_DE_GO_系統一＋旧DAKOKUGO_自動引継）
 // =========================================================================
 
-const LEGACY_GAS_URL_KEY = 'NARA_LUCKY_SLOT_GAS_URL_V1';
-const APP_REGISTRY_KEY = 'NARA_LUCKY_SLOT_APPS_V2';
-const ACTIVE_APP_ID_KEY = 'NARA_LUCKY_SLOT_ACTIVE_APP_ID_V2';
-const CAMERA_FACING_KEY = 'NARA_LUCKY_SLOT_CAM_FACING_V1';
+const DEVICE_PROFILE = (function() {
+  if (window.DAKOKU_DE_GO_PROFILE) return window.DAKOKU_DE_GO_PROFILE;
+  const isNara = /lucky-slot-nara/i.test(String(window.location.pathname || '') + ' ' + String(window.location.href || ''));
+  return {
+    isNara: isNara,
+    brandName: '打刻でGO Luckyスロット',
+    defaultTitle: isNara ? 'Pokémon GO 奈良 打刻Web Luckyスロット' : '打刻でGO Luckyスロット',
+    defaultHeaderBg: isNara ? '#1e3a8a' : '#27272a',
+    defaultAppLabel: isNara ? '打刻Webアプリ' : '打刻でGO',
+    defaultSharedLabel: isNara ? '新規共有アプリ' : '打刻でGO',
+    namePlaceholder: isNara ? '例：わっち用 / 水曜駅前 / 予備1' : '例：メイン端末 / 駅前会場 / 予備1',
+    keys: {
+      theme: 'DAKOKU_DE_GO_THEME_MODE_V1',
+      sounds: isNara ? 'NARA_SLOT_SOUNDS_FINAL_V2' : 'DAKOKU_DE_GO_SLOT_SOUNDS_FINAL_V2',
+      reelStyle: isNara ? 'NARA_SLOT_REEL_STYLE_FINAL_V1' : 'DAKOKU_DE_GO_SLOT_REEL_STYLE_FINAL_V1',
+      legacyGasUrl: isNara ? 'NARA_LUCKY_SLOT_GAS_URL_V1' : 'DAKOKU_DE_GO_LUCKY_SLOT_GAS_URL_V1',
+      appRegistry: isNara ? 'NARA_LUCKY_SLOT_APPS_V2' : 'DAKOKU_DE_GO_LUCKY_SLOT_APPS_V2',
+      activeAppId: isNara ? 'NARA_LUCKY_SLOT_ACTIVE_APP_ID_V2' : 'DAKOKU_DE_GO_LUCKY_SLOT_ACTIVE_APP_ID_V2',
+      cameraFacing: isNara ? 'NARA_LUCKY_SLOT_CAM_FACING_V1' : 'DAKOKU_DE_GO_LUCKY_SLOT_CAM_FACING_V1'
+    },
+    legacyKeys: {
+      theme: 'DAKOKUGO_THEME_MODE_V1',
+      sounds: isNara ? '' : 'DAKOKUGO_SLOT_SOUNDS_FINAL_V2',
+      reelStyle: isNara ? '' : 'DAKOKUGO_SLOT_REEL_STYLE_FINAL_V1',
+      legacyGasUrl: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_GAS_URL_V1',
+      appRegistry: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_APPS_V2',
+      activeAppId: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_ACTIVE_APP_ID_V2',
+      cameraFacing: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_CAM_FACING_V1'
+    }
+  };
+})();
+
+const LEGACY_GAS_URL_KEY = DEVICE_PROFILE.keys.legacyGasUrl;
+const APP_REGISTRY_KEY = DEVICE_PROFILE.keys.appRegistry;
+const ACTIVE_APP_ID_KEY = DEVICE_PROFILE.keys.activeAppId;
+const CAMERA_FACING_KEY = DEVICE_PROFILE.keys.cameraFacing;
+
+const OLD_LEGACY_GAS_URL_KEY = (DEVICE_PROFILE.legacyKeys && DEVICE_PROFILE.legacyKeys.legacyGasUrl) || '';
+const OLD_APP_REGISTRY_KEY = (DEVICE_PROFILE.legacyKeys && DEVICE_PROFILE.legacyKeys.appRegistry) || '';
+const OLD_ACTIVE_APP_ID_KEY = (DEVICE_PROFILE.legacyKeys && DEVICE_PROFILE.legacyKeys.activeAppId) || '';
+const OLD_CAMERA_FACING_KEY = (DEVICE_PROFILE.legacyKeys && DEVICE_PROFILE.legacyKeys.cameraFacing) || '';
+
+const DEFAULT_APP_COLOR = DEVICE_PROFILE.defaultHeaderBg || '#27272a';
+const DEFAULT_APP_LABEL = DEVICE_PROFILE.defaultAppLabel || '打刻でGO';
+const DEFAULT_SHARED_LABEL = DEVICE_PROFILE.defaultSharedLabel || '打刻でGO';
 
 const GAS_URL_PREFIX = 'https://script.google.com/macros/s/';
 const GAS_URL_SUFFIX = '/exec';
@@ -49,12 +92,28 @@ function safeEscapeHtml(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// 旧キー（DAKOKUGO_...）から新キー（DAKOKU_DE_GO_...）への安全な自動引き継ぎ読込（旧データは残す）
+function readDeviceStorageWithMigration(primaryKey, oldKey) {
+  try {
+    const cur = localStorage.getItem(primaryKey);
+    if (cur !== null) return cur;
+    if (oldKey) {
+      const legacyVal = localStorage.getItem(oldKey);
+      if (legacyVal !== null) {
+        try { localStorage.setItem(primaryKey, legacyVal); } catch (e2) {}
+        return legacyVal;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
 // -------------------------------------------------------------------------
 // 初期化（複数アプリリスト復元 ＆ 共有URL / 復元用URLからの自動登録）
 // -------------------------------------------------------------------------
 function initDeviceLayer() {
   try {
-    const savedFacing = localStorage.getItem(CAMERA_FACING_KEY);
+    const savedFacing = readDeviceStorageWithMigration(CAMERA_FACING_KEY, OLD_CAMERA_FACING_KEY);
     if (savedFacing === 'user' || savedFacing === 'environment') {
       qrFacingMode = savedFacing;
     }
@@ -102,9 +161,9 @@ function initDeviceLayer() {
         existing = {
           id: 'app_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
           url: validIncoming,
-          ssName: incomingName.trim() || '新規共有アプリ',
+          ssName: incomingName.trim() || DEFAULT_SHARED_LABEL,
           customName: '',
-          color: '#1e3a8a'
+          color: DEFAULT_APP_COLOR
         };
         appRegistry.push(existing);
         if (typeof showToast === 'function') {
@@ -212,7 +271,7 @@ function applyRestoreToken(token) {
     if (!url) return;
     const label = String(entry[1] || '').trim() || ('復元アプリ' + (idx + 1));
     const colRaw = String(entry[2] || '').trim().replace(/^#/, '');
-    const color = /^[0-9a-f]{6}$/i.test(colRaw) ? ('#' + colRaw.toLowerCase()) : '#1e3a8a';
+    const color = /^[0-9a-f]{6}$/i.test(colRaw) ? ('#' + colRaw.toLowerCase()) : DEFAULT_APP_COLOR;
 
     let existing = appRegistry.find(a => a.url === url);
     if (!existing) {
@@ -347,12 +406,12 @@ function toggleBackupRestoreQr() {
 // -------------------------------------------------------------------------
 function loadAppRegistry() {
   try {
-    const raw = localStorage.getItem(APP_REGISTRY_KEY);
+    const raw = readDeviceStorageWithMigration(APP_REGISTRY_KEY, OLD_APP_REGISTRY_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) appRegistry = parsed;
     }
-    activeAppId = localStorage.getItem(ACTIVE_APP_ID_KEY) || null;
+    activeAppId = readDeviceStorageWithMigration(ACTIVE_APP_ID_KEY, OLD_ACTIVE_APP_ID_KEY) || null;
   } catch (e) {
     appRegistry = [];
     activeAppId = null;
@@ -361,14 +420,15 @@ function loadAppRegistry() {
   // 旧バージョン（単一URL保存）からの自動引き継ぎ
   if (appRegistry.length === 0) {
     try {
-      const legacy = normalizeGasUrl(localStorage.getItem(LEGACY_GAS_URL_KEY) || '');
+      const legacyRaw = readDeviceStorageWithMigration(LEGACY_GAS_URL_KEY, OLD_LEGACY_GAS_URL_KEY) || '';
+      const legacy = normalizeGasUrl(legacyRaw);
       if (legacy) {
         const item = {
           id: 'app_' + Date.now(),
           url: legacy,
           ssName: '登録済みアプリ',
           customName: '',
-          color: '#1e3a8a'
+          color: DEFAULT_APP_COLOR
         };
         appRegistry.push(item);
         activeAppId = item.id;
@@ -549,7 +609,7 @@ function renderAppRegistryList() {
     const isActive = (app.id === activeAppId);
     const disp = getAppDisplayLabel(app);
     const sub = app.customName ? ('シート名: ' + (app.ssName || '未取得')) : app.url;
-    const dotColor = app.color || '#1e3a8a';
+    const dotColor = app.color || DEFAULT_APP_COLOR;
     return `
       <div class="app-switch-item${isActive ? ' active' : ''}">
         <span class="app-color-dot" style="background:${safeEscapeHtml(dotColor)};"></span>
@@ -683,9 +743,9 @@ async function saveAndTestGasUrl() {
       const created = {
         id: 'app_' + Date.now(),
         url: validUrl,
-        ssName: fetchedName || customName || '打刻Webアプリ',
+        ssName: fetchedName || customName || DEFAULT_APP_LABEL,
         customName: customName,
-        color: '#1e3a8a'
+        color: DEFAULT_APP_COLOR
       };
       appRegistry.push(created);
       activeAppId = created.id;
@@ -758,6 +818,9 @@ function clearSavedGasUrl() {
     localStorage.removeItem(APP_REGISTRY_KEY);
     localStorage.removeItem(ACTIVE_APP_ID_KEY);
     localStorage.removeItem(LEGACY_GAS_URL_KEY);
+    if (OLD_APP_REGISTRY_KEY) localStorage.removeItem(OLD_APP_REGISTRY_KEY);
+    if (OLD_ACTIVE_APP_ID_KEY) localStorage.removeItem(OLD_ACTIVE_APP_ID_KEY);
+    if (OLD_LEGACY_GAS_URL_KEY) localStorage.removeItem(OLD_LEGACY_GAS_URL_KEY);
   } catch (e) {}
   syncUrlBarRestoreHashIfPresent();
   hideBackupQrPanel();
