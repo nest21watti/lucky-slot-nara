@@ -1,17 +1,56 @@
 // =========================================================================
-// app.js (奈良版 v1.3.2) : 打刻・Luckyスロット / ①A列カラー視認性UP / ②15秒タイムアウト自動復帰＆直後履歴照合 / ③軽量化フルセット(A:裏タブ描画省略・B:5分自動更新＆一覧更新ボタン・C:打刻1行差分反映＆旧GAS両対応) / ④復元用URL・QR連携 / ⑤ナイトモード切替＆端末記憶
+// app.js (打刻でGO Luckyスロット v1.3.3 共通版)
+// URLパス自動判定（lucky-slot-nara: NARA_系維持 / その他: DAKOKU_DE_GO_系統一＋旧DAKOKUGO_自動引継）
+// v1.3.3：⑤当選者管理シート削除専用化＆未確認セル警告ガード / ③🚨リスト無タブ転記件数表示対応
 // =========================================================================
+
+const APP_PROFILE = (function() {
+  if (window.DAKOKU_DE_GO_PROFILE) return window.DAKOKU_DE_GO_PROFILE;
+  const isNara = /lucky-slot-nara/i.test(String(window.location.pathname || '') + ' ' + String(window.location.href || ''));
+  return {
+    isNara: isNara,
+    brandName: '打刻でGO Luckyスロット',
+    defaultTitle: isNara ? 'Pokémon GO 奈良 打刻Web Luckyスロット' : '打刻でGO Luckyスロット',
+    defaultHeaderBg: isNara ? '#1e3a8a' : '#27272a',
+    defaultAppLabel: isNara ? '打刻Webアプリ' : '打刻でGO',
+    defaultSharedLabel: isNara ? '新規共有アプリ' : '打刻でGO',
+    namePlaceholder: isNara ? '例：わっち用 / 水曜駅前 / 予備1' : '例：メイン端末 / 駅前会場 / 予備1',
+    keys: {
+      theme: 'DAKOKU_DE_GO_THEME_MODE_V1',
+      sounds: isNara ? 'NARA_SLOT_SOUNDS_FINAL_V2' : 'DAKOKU_DE_GO_SLOT_SOUNDS_FINAL_V2',
+      reelStyle: isNara ? 'NARA_SLOT_REEL_STYLE_FINAL_V1' : 'DAKOKU_DE_GO_SLOT_REEL_STYLE_FINAL_V1',
+      legacyGasUrl: isNara ? 'NARA_LUCKY_SLOT_GAS_URL_V1' : 'DAKOKU_DE_GO_LUCKY_SLOT_GAS_URL_V1',
+      appRegistry: isNara ? 'NARA_LUCKY_SLOT_APPS_V2' : 'DAKOKU_DE_GO_LUCKY_SLOT_APPS_V2',
+      activeAppId: isNara ? 'NARA_LUCKY_SLOT_ACTIVE_APP_ID_V2' : 'DAKOKU_DE_GO_LUCKY_SLOT_ACTIVE_APP_ID_V2',
+      cameraFacing: isNara ? 'NARA_LUCKY_SLOT_CAM_FACING_V1' : 'DAKOKU_DE_GO_LUCKY_SLOT_CAM_FACING_V1'
+    },
+    legacyKeys: {
+      theme: 'DAKOKUGO_THEME_MODE_V1',
+      sounds: isNara ? '' : 'DAKOKUGO_SLOT_SOUNDS_FINAL_V2',
+      reelStyle: isNara ? '' : 'DAKOKUGO_SLOT_REEL_STYLE_FINAL_V1',
+      legacyGasUrl: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_GAS_URL_V1',
+      appRegistry: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_APPS_V2',
+      activeAppId: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_ACTIVE_APP_ID_V2',
+      cameraFacing: isNara ? '' : 'DAKOKUGO_LUCKY_SLOT_CAM_FACING_V1'
+    }
+  };
+})();
 
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
-//   例：const APP_VERSION = 'v1.3.2';  （空欄 '' のままならバージョン非表示）
 // =========================================================================
-const APP_VERSION = 'v1.3.2';
-const DEFAULT_APP_TITLE = 'Pokémon GO 奈良 打刻Web Luckyスロット';
+const APP_VERSION = 'v1.3.3';
+const DEFAULT_APP_TITLE = APP_PROFILE.defaultTitle || '打刻でGO Luckyスロット';
+const DEFAULT_HEADER_BG = APP_PROFILE.defaultHeaderBg || '#27272a';
 
-const LOCAL_SOUND_KEY = 'NARA_SLOT_SOUNDS_FINAL_V2';
-const LOCAL_REEL_STYLE_KEY = 'NARA_SLOT_REEL_STYLE_FINAL_V1';
-const LOCAL_THEME_KEY = 'DAKOKUGO_THEME_MODE_V1';
+const LOCAL_SOUND_KEY = APP_PROFILE.keys.sounds;
+const LOCAL_REEL_STYLE_KEY = APP_PROFILE.keys.reelStyle;
+const LOCAL_THEME_KEY = APP_PROFILE.keys.theme;
+
+const OLD_LOCAL_SOUND_KEY = (APP_PROFILE.legacyKeys && APP_PROFILE.legacyKeys.sounds) || '';
+const OLD_LOCAL_REEL_STYLE_KEY = (APP_PROFILE.legacyKeys && APP_PROFILE.legacyKeys.reelStyle) || '';
+const OLD_LOCAL_THEME_KEY = (APP_PROFILE.legacyKeys && APP_PROFILE.legacyKeys.theme) || '';
+
 const DEFAULT_SOUNDS = { spin: 'basic', ok: 'basic', win: 'basic', fanfare: 'basic', buzzer: 'basic' };
 
 // ③-B：自動同期は5分おきに軽量化（他端末の打刻をすぐ見たい時は「🔄 一覧更新」を押す）
@@ -30,6 +69,22 @@ const TEAM_COLOR_LABELS = {
   yellow: '🟨 黄（Yellow）',
   clear: '未設定'
 };
+
+// 旧キー（DAKOKUGO_...）から新キー（DAKOKU_DE_GO_...）への安全な自動引き継ぎ読込（旧データは残す）
+function readAppStorageWithMigration(primaryKey, oldKey) {
+  try {
+    const cur = localStorage.getItem(primaryKey);
+    if (cur !== null) return cur;
+    if (oldKey) {
+      const legacyVal = localStorage.getItem(oldKey);
+      if (legacyVal !== null) {
+        try { localStorage.setItem(primaryKey, legacyVal); } catch (e2) {}
+        return legacyVal;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
 
 let state = {
   rows: [],
@@ -101,7 +156,7 @@ const REEL_POOL = ['7', '🌸', 'BAR', '🔔', '🍇', '🍒'];
 let lastSlotHistoryData = null;
 let slotHistorySortMode = 'wins'; // 'wins'（回数順） | 'recent'（新しい順） | 'order'（登録順）
 
-// 当選者シート編集用
+// 当選者シート整理用
 let lastWinnerData = null;
 let winnerViewMode = 'table';
 let winnerCellStore = {};
@@ -339,10 +394,8 @@ function cycleScreenRotation() {
 // 🌙 ナイトモード（ダークモード）切替 ＆ 端末ごと記憶
 // =========================================================================
 function loadLocalThemeMode() {
-  try {
-    return (localStorage.getItem(LOCAL_THEME_KEY) === 'dark') ? 'dark' : 'light';
-  } catch (e) {}
-  return 'light';
+  const val = readAppStorageWithMigration(LOCAL_THEME_KEY, OLD_LOCAL_THEME_KEY);
+  return (val === 'dark') ? 'dark' : 'light';
 }
 
 function applyThemeModeUi() {
@@ -505,7 +558,7 @@ function isLightHexColor(hex) {
 function applyHeaderColor(hexColor) {
   const header = document.getElementById('top-header');
   if (!header) return;
-  const color = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || '')) ? hexColor : '#1e3a8a';
+  const color = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || '')) ? hexColor : DEFAULT_HEADER_BG;
   header.style.backgroundColor = color;
   header.classList.toggle('light-bg', isLightHexColor(color));
 }
@@ -587,7 +640,7 @@ function toggleSlotPower() {
 // =========================================================================
 function loadLocalSounds() {
   try {
-    const raw = localStorage.getItem(LOCAL_SOUND_KEY);
+    const raw = readAppStorageWithMigration(LOCAL_SOUND_KEY, OLD_LOCAL_SOUND_KEY);
     if (raw) return Object.assign({}, DEFAULT_SOUNDS, JSON.parse(raw));
   } catch (e) {}
   return Object.assign({}, DEFAULT_SOUNDS);
@@ -599,10 +652,8 @@ function saveLocalSounds(sndObj) {
 }
 
 function loadLocalReelStyle() {
-  try {
-    const v = localStorage.getItem(LOCAL_REEL_STYLE_KEY);
-    if (v === 'modern' || v === 'legacy') return v;
-  } catch (e) {}
+  const v = readAppStorageWithMigration(LOCAL_REEL_STYLE_KEY, OLD_LOCAL_REEL_STYLE_KEY);
+  if (v === 'modern' || v === 'legacy') return v;
   return 'legacy';
 }
 
@@ -2202,8 +2253,9 @@ function renderTransferStatusNote(activeCount) {
   const reg = state.registeredInfo;
   if (reg && reg.registeredAt) {
     const c = reg.counts || { d: 0, f: 0, g: 0 };
+    const unregPart = (typeof c.unreg === 'number' && c.unreg > 0) ? ` / リスト無:${c.unreg}` : '';
     noteEl.className = 'transfer-status-note is-done';
-    noteEl.innerText = `✅ 登録済み（${reg.registeredAt}）｜日時: ${reg.eventDateTime || ''}｜参加:${c.d} / 表彰:${c.f} / イベント:${c.g}`;
+    noteEl.innerText = `✅ 登録済み（${reg.registeredAt}）｜日時: ${reg.eventDateTime || ''}｜参加:${c.d} / 表彰:${c.f} / イベント:${c.g}${unregPart}`;
     noteEl.style.display = 'block';
     return;
   }
@@ -2790,11 +2842,13 @@ function runTransferAndPostBackup() {
 
   const cntD = validRows.length;
   const cntColored = validRows.filter(r => !!r.bgColor).length;
+  const cntUnreg = validRows.filter(r => !!r.isRed).length;
   const cntF = validRows.filter(r => r.f === '⭕️' || (fKey && String(r.a || '').indexOf(fKey) !== -1)).length;
   const cntG = validRows.filter(r => r.g === '⭕️' || (gKey && String(r.a || '').indexOf(gKey) !== -1)).length;
   const dtDisp = state.firstStampDisplay || '現在時刻（分止め）';
   const remarkDisp = state.ssName || '（シート名自動取得）';
   const colorNote = cntColored > 0 ? `（うちチーム色付：${cntColored}件）` : '';
+  const unregNote = cntUnreg > 0 ? `\n・🚨リスト無タブ転記予定：${cntUnreg}件` : '';
 
   const confirmMsg =
     '③ 以下の内容で各シート（fixAllExistingData ＆ 最新順タブ）へ登録し、\n' +
@@ -2803,7 +2857,8 @@ function runTransferAndPostBackup() {
     '📝 備考（F列）：' + remarkDisp + '\n' +
     '・参加回数：' + cntD + '件' + colorNote + '\n' +
     '・表彰回数（' + fKey + '）：' + cntF + '件\n' +
-    '・イベント（' + gKey + '）：' + cntG + '件';
+    '・イベント（' + gKey + '）：' + cntG + '件' +
+    unregNote;
 
   if (!confirm(confirmMsg)) return;
 
@@ -2881,6 +2936,9 @@ function colNumToLetter(n) {
   return s;
 }
 
+// =========================================================================
+// ⑤ 当選者管理シート（v1.3.3：済分の削除専用化・未確認セル警告ガード・「＋追加」維持）
+// =========================================================================
 function openWinnerModal() {
   openModal('modal-winner');
   document.getElementById('winner-stats-badge').innerText = '⏳ 読み込み中...';
@@ -2972,8 +3030,7 @@ function renderWinnerEditor(data) {
           html += `<td${bgStyle}><div class="w-cell-inner">
             <span class="w-cell-txt">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
             <span class="w-cell-acts">
-              <button type="button" class="w-mini-act" onclick="editWinnerByKey('${key}')">✏️</button>
-              <button type="button" class="w-mini-act del" onclick="deleteWinnerByKey('${key}')">🗑️</button>
+              <button type="button" class="w-mini-act del" onclick="deleteWinnerByKey('${key}')" title="済分を削除">🗑️</button>
             </span></div></td>`;
         } else {
           html += `<td style="background:#fafafa;"></td>`;
@@ -3001,7 +3058,6 @@ function renderWinnerEditor(data) {
             return `<div class="w-card-item${it.highlighted ? ' is-highlighted' : ''}" style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:5px 6px; margin-bottom:4px; border-radius:6px; border:1px solid #cbd5e1; background:${bgVal};">
               <span class="w-card-item-txt" style="font-size:0.84rem; font-weight:bold; word-break:break-all; color:#0f172a;">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
               <div style="display:flex; gap:4px; flex-shrink:0;">
-                <button type="button" class="w-mini-act" onclick="editWinnerByKey('${key}')">編集</button>
                 <button type="button" class="w-mini-act del" onclick="deleteWinnerByKey('${key}')">削除</button>
               </div></div>`;
           }).join('');
@@ -3014,18 +3070,33 @@ function renderWinnerEditor(data) {
   }
 }
 
-function editWinnerByKey(key) {
-  const it = winnerCellStore[key];
-  if (!it) return;
-  const next = prompt('新しい内容を入力してください（空欄にすると削除）:', it.value);
-  if (next === null) return;
-  saveWinnerCellUpdate(it.row, it.col, next, '✅ 更新しました');
-}
-
 function deleteWinnerByKey(key) {
   const it = winnerCellStore[key];
   if (!it) return;
-  if (!confirm('「' + it.value + '」を当選者管理シートから削除しますか？')) return;
+
+  if (!it.highlighted) {
+    // v1.3.3：未確認（色なし）セルの誤削除防止ガード（強い警告＋念押し2段階確認）
+    const warn1 = confirm(
+      '⚠️ 警告：このセルはまだ「確認済み（色付き）」になっていません！\n\n' +
+      '対象：「' + it.value + '」\n\n' +
+      '未渡しの当選者を誤って削除してしまう可能性があります。\n' +
+      '本当に削除しますか？（通常はキャンセルを押してください）'
+    );
+    if (!warn1) return;
+
+    const warn2 = confirm(
+      '⚠️ 最終確認（未確認セルの削除）\n\n' +
+      '「' + it.value + '」を当選者管理シートから削除してよろしいですか？'
+    );
+    if (!warn2) return;
+  } else {
+    const ok = confirm(
+      '✅ 確認済みの「' + it.value + '」を削除しますか？\n' +
+      '（※セルの文字だけ消去し、確認済みの背景色はそのまま残ります）'
+    );
+    if (!ok) return;
+  }
+
   saveWinnerCellUpdate(it.row, it.col, '', '🗑️ 削除しました');
 }
 
