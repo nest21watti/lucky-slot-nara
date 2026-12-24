@@ -1,7 +1,7 @@
 // =========================================================================
-// app.js (打刻でGO Luckyスロット v1.3.3 共通版)
+// app.js (打刻でGO Luckyスロット v1.3.4 共通版)
 // URLパス自動判定（lucky-slot-nara: NARA_系維持 / その他: DAKOKU_DE_GO_系統一＋旧DAKOKUGO_自動引継）
-// v1.3.3：⑤当選者管理シート削除専用化＆未確認セル警告ガード / ③🚨リスト無タブ転記件数表示対応
+// v1.3.4：⑤当選者管理モーダルに色付き空セル（済）を表示 / 純粋な🚨リスト無行はB列（未⇒確）非表示
 // =========================================================================
 
 const APP_PROFILE = (function() {
@@ -39,7 +39,7 @@ const APP_PROFILE = (function() {
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
 // =========================================================================
-const APP_VERSION = 'v1.3.3';
+const APP_VERSION = 'v1.3.4';
 const DEFAULT_APP_TITLE = APP_PROFILE.defaultTitle || '打刻でGO Luckyスロット';
 const DEFAULT_HEADER_BG = APP_PROFILE.defaultHeaderBg || '#27272a';
 
@@ -84,6 +84,15 @@ function readAppStorageWithMigration(primaryKey, oldKey) {
     }
   } catch (e) {}
   return null;
+}
+
+// v1.3.4：C列に「🚨リスト無」以外の通知（当選者シートのヒット項目）があるか判定
+function hasWinnerNotifText(notifStr) {
+  const lines = String(notifStr || '')
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  return lines.some(line => line !== '🚨リスト無');
 }
 
 let state = {
@@ -2297,7 +2306,8 @@ function buildLogTableRowHtml(r) {
   const trCls = (r.a === '取消') ? ' class="row-canceled"' : '';
   const dCls = r.isRed ? ' class="td-red"' : '';
   const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
-  const hasNotif = !!(r.c && r.c.trim() !== '');
+  // v1.3.4：当選者シートのヒット項目がある行だけ B列（未⇒確）を表示（純粋な🚨リスト無のみは空欄）
+  const hasWinnerNotif = hasWinnerNotifText(r.c);
   const nCls = 'td-notif' + ((r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : '');
   const stColorCls = getStatusColorClass(r.a, false);
   const stSelClass = 'st-sel' + (stColorCls ? (' ' + stColorCls) : '');
@@ -2305,7 +2315,7 @@ function buildLogTableRowHtml(r) {
 
   // 「確」ボタンはチームカラーとの誤認防止のため緑（.done-btn.ok）で固定
   let doneHtml = '';
-  if (hasNotif) {
+  if (hasWinnerNotif) {
     const isConfirmed = (r.b === '確');
     doneHtml = `<button type="button" class="done-btn${isConfirmed ? ' ok' : ''}" onclick="onToggleDone(${r.rowNum})">${escapeHtml(r.b || '未')}</button>`;
   }
@@ -2455,8 +2465,9 @@ function openFullLogModal() {
   document.getElementById('full-tbody').innerHTML = rev.map(r => {
     const dBgStyle = (r.bgColor && r.a !== '取消') ? ` style="background:${escapeHtml(r.bgColor)};"` : '';
     const stTxtCls = getStatusColorClass(r.a, true);
+    const colBDisp = hasWinnerNotifText(r.c) ? r.b : '';
     return `<tr>
-      <td>${r.rowNum}</td><td class="${stTxtCls}">${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td>
+      <td>${r.rowNum}</td><td class="${stTxtCls}">${escapeHtml(r.a)}</td><td>${escapeHtml(colBDisp)}</td>
       <td class="td-notif${(r.c.indexOf('🚨') !== -1 || r.c.indexOf('⚠️') !== -1) ? ' alert' : ''}">${escapeHtml(r.c)}</td>
       <td class="${r.isRed ? 'td-red' : ''}"${dBgStyle}>${escapeHtml(r.d)}</td>
       <td title="${escapeHtml(r.e)}">${formatColECellHtml(r.e, false)}</td>
@@ -2937,7 +2948,7 @@ function colNumToLetter(n) {
 }
 
 // =========================================================================
-// ⑤ 当選者管理シート（v1.3.3：済分の削除専用化・未確認セル警告ガード・「＋追加」維持）
+// ⑤ 当選者管理シート（v1.3.4：色付き空セルも（済）として表示・残件数カウント・誤削除ガード）
 // =========================================================================
 function openWinnerModal() {
   openModal('modal-winner');
@@ -2989,34 +3000,49 @@ function renderWinnerEditor(data) {
   winnerCellStore = {};
   winnerColHeaderStore = {};
   const rowSet = new Set();
-  let totalItems = 0;
+  let remainingTotal = 0;
+  let clearedTotal = 0;
   const colMaxRow = {};
+  const colRemainingCount = {};
 
   activeCols.forEach(col => {
     winnerColHeaderStore[col.col] = col.header;
     let maxR = 1;
+    let remCnt = 0;
     (col.items || []).forEach(it => {
       const key = it.row + '_' + it.col;
       winnerCellStore[key] = it;
       rowSet.add(it.row);
-      totalItems++;
+      const isCleared = (!it.value || !!it.isEmptyColored);
+      if (isCleared) {
+        clearedTotal++;
+      } else {
+        remCnt++;
+        remainingTotal++;
+      }
       if (it.row > maxR) maxR = it.row;
     });
     colMaxRow[col.col] = maxR;
+    colRemainingCount[col.col] = remCnt;
   });
 
   const sortedRows = Array.from(rowSet).sort((a, b) => a - b);
-  statsEl.innerText = `全 ${activeCols.length}列 ／ ${totalItems}件表示中`;
+  statsEl.innerText = clearedTotal > 0
+    ? `全 ${activeCols.length}列 ／ 残 ${remainingTotal}件（済 ${clearedTotal}件）`
+    : `全 ${activeCols.length}列 ／ 残 ${remainingTotal}件`;
+
   jumpBar.innerHTML = activeCols.map(col => {
     const letter = colNumToLetter(col.col);
-    return `<button type="button" class="jump-pill" onclick="jumpToWinnerCol(${col.col})">${letter}: ${escapeHtml(col.header)} (${col.items.length})</button>`;
+    const remCnt = colRemainingCount[col.col] || 0;
+    return `<button type="button" class="jump-pill" onclick="jumpToWinnerCol(${col.col})">${letter}: ${escapeHtml(col.header)} (${remCnt})</button>`;
   }).join('');
 
   if (winnerViewMode === 'table') {
     let html = '<table class="winner-grid-table"><thead><tr><th class="col-row-num">行</th>';
     activeCols.forEach(col => {
       const letter = colNumToLetter(col.col);
-      html += `<th id="w-col-anchor-${col.col}"><div style="font-size:0.68rem; color:#93c5fd;">${letter}列 (${col.items.length}件)</div><div>${escapeHtml(col.header)}</div></th>`;
+      const remCnt = colRemainingCount[col.col] || 0;
+      html += `<th id="w-col-anchor-${col.col}"><div style="font-size:0.68rem; color:#93c5fd;">${letter}列 (残${remCnt}件)</div><div>${escapeHtml(col.header)}</div></th>`;
     });
     html += '</tr></thead><tbody>';
 
@@ -3026,12 +3052,21 @@ function renderWinnerEditor(data) {
         const key = rNum + '_' + col.col;
         const it = winnerCellStore[key];
         if (it) {
-          const bgStyle = it.highlighted ? ` style="background:${escapeHtml(it.bgColor)};"` : '';
-          html += `<td${bgStyle}><div class="w-cell-inner">
-            <span class="w-cell-txt">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
-            <span class="w-cell-acts">
-              <button type="button" class="w-mini-act del" onclick="deleteWinnerByKey('${key}')" title="済分を削除">🗑️</button>
-            </span></div></td>`;
+          const isCleared = (!it.value || !!it.isEmptyColored);
+          if (isCleared) {
+            const bgColor = escapeHtml(it.bgColor || '#ffffff');
+            const mutedColor = isLightHexColor(it.bgColor) ? 'rgba(15,23,42,0.52)' : 'rgba(255,255,255,0.78)';
+            html += `<td style="background:${bgColor};"><div class="w-cell-inner">
+              <span class="w-cell-txt" style="color:${mutedColor}; font-weight:700; font-size:0.75rem;">（済）</span>
+            </div></td>`;
+          } else {
+            const bgStyle = it.highlighted ? ` style="background:${escapeHtml(it.bgColor)};"` : '';
+            html += `<td${bgStyle}><div class="w-cell-inner">
+              <span class="w-cell-txt">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
+              <span class="w-cell-acts">
+                <button type="button" class="w-mini-act del" onclick="deleteWinnerByKey('${key}')" title="済分を削除">🗑️</button>
+              </span></div></td>`;
+          }
         } else {
           html += `<td style="background:#fafafa;"></td>`;
         }
@@ -3050,10 +3085,19 @@ function renderWinnerEditor(data) {
     body.innerHTML = '<div style="padding:8px;">' + activeCols.map(col => {
       const letter = colNumToLetter(col.col);
       const nextRow = (colMaxRow[col.col] || 1) + 1;
+      const remCnt = colRemainingCount[col.col] || 0;
       const itemsHtml = col.items.length === 0
         ? '<div style="font-size:0.78rem; color:#94a3b8; margin-bottom:4px;">（対象なし）</div>'
         : col.items.map(it => {
             const key = it.row + '_' + it.col;
+            const isCleared = (!it.value || !!it.isEmptyColored);
+            if (isCleared) {
+              const bgVal = escapeHtml(it.bgColor || '#ffffff');
+              const mutedColor = isLightHexColor(it.bgColor) ? 'rgba(15,23,42,0.55)' : 'rgba(255,255,255,0.8)';
+              return `<div class="w-card-item is-highlighted" style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:5px 6px; margin-bottom:4px; border-radius:6px; border:1px solid #cbd5e1; background:${bgVal};">
+                <span class="w-card-item-txt" style="font-size:0.78rem; font-weight:700; color:${mutedColor} !important;">行${it.row}：（済）</span>
+              </div>`;
+            }
             const bgVal = it.highlighted ? escapeHtml(it.bgColor) : '#ffffff';
             return `<div class="w-card-item${it.highlighted ? ' is-highlighted' : ''}" style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:5px 6px; margin-bottom:4px; border-radius:6px; border:1px solid #cbd5e1; background:${bgVal};">
               <span class="w-card-item-txt" style="font-size:0.84rem; font-weight:bold; word-break:break-all; color:#0f172a;">${it.highlighted ? '✅ ' : ''}${escapeHtml(it.value)}</span>
@@ -3062,7 +3106,7 @@ function renderWinnerEditor(data) {
               </div></div>`;
           }).join('');
       return `<div id="w-col-anchor-${col.col}" class="w-card-group" style="margin-bottom:10px; padding:8px; background:#f8fafc; border-radius:8px; border:1px solid #cbd5e1;">
-        <div class="w-card-head" style="font-weight:900; font-size:0.86rem; color:#1e3a8a; margin-bottom:6px;">${letter}列：${escapeHtml(col.header)}（${col.items.length}件）</div>
+        <div class="w-card-head" style="font-weight:900; font-size:0.86rem; color:#1e3a8a; margin-bottom:6px;">${letter}列：${escapeHtml(col.header)}（残${remCnt}件）</div>
         ${itemsHtml}
         <button type="button" class="w-add-cell-btn" style="margin-top:4px;" onclick="addWinnerToCol(${nextRow}, ${col.col})">＋ この列に追加</button>
       </div>`;
@@ -3072,10 +3116,10 @@ function renderWinnerEditor(data) {
 
 function deleteWinnerByKey(key) {
   const it = winnerCellStore[key];
-  if (!it) return;
+  if (!it || !it.value || it.isEmptyColored) return;
 
   if (!it.highlighted) {
-    // v1.3.3：未確認（色なし）セルの誤削除防止ガード（強い警告＋念押し2段階確認）
+    // 未確認（色なし）セルの誤削除防止ガード（強い警告＋念押し2段階確認）
     const warn1 = confirm(
       '⚠️ 警告：このセルはまだ「確認済み（色付き）」になっていません！\n\n' +
       '対象：「' + it.value + '」\n\n' +
