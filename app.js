@@ -1,7 +1,8 @@
 // =========================================================================
-// app.js (打刻でGO Luckyスロット v1.3.4 共通版)
+// app.js (打刻でGO Luckyスロット v1.3.5 共通版)
 // URLパス自動判定（lucky-slot-nara: NARA_系維持 / その他: DAKOKU_DE_GO_系統一＋旧DAKOKUGO_自動引継）
 // v1.3.4：⑤当選者管理モーダルに色付き空セル（済）を表示 / 純粋な🚨リスト無行はB列（未⇒確）非表示
+// v1.3.5：自動高速打刻モード（スロットOFF）専用の2段階音（パターン2→3）・リミッター付き音量ブースト・結果別バイブ（案A）を追加
 // =========================================================================
 
 const APP_PROFILE = (function() {
@@ -39,7 +40,7 @@ const APP_PROFILE = (function() {
 // =========================================================================
 // ★バージョン番号・初期タイトル設定（ここを書き換えるだけで画面全体に反映）
 // =========================================================================
-const APP_VERSION = 'v1.3.4';
+const APP_VERSION = 'v1.3.5';
 const DEFAULT_APP_TITLE = APP_PROFILE.defaultTitle || '打刻でGO Luckyスロット';
 const DEFAULT_HEADER_BG = APP_PROFILE.defaultHeaderBg || '#27272a';
 
@@ -95,6 +96,20 @@ function hasWinnerNotifText(notifStr) {
   return lines.some(line => line !== '🚨リスト無');
 }
 
+// v1.3.5：自動高速打刻モード（スロットOFF）専用 結果別バイブレーション（案A）
+function triggerFastModeVibrate(kind) {
+  if (!navigator.vibrate) return;
+  try {
+    if (kind === 'ok') {
+      navigator.vibrate(70);
+    } else if (kind === 'alert') {
+      navigator.vibrate([90, 80, 90]);
+    } else if (kind === 'error') {
+      navigator.vibrate(250);
+    }
+  } catch (e) {}
+}
+
 let state = {
   rows: [],
   settings: null,
@@ -135,8 +150,9 @@ let recentTeamName = '';
 let recentTeamColorKey = 'clear';
 let isUpdatingTeamColor = false;
 
-// 共有AudioContext＆タイマー管理
+// 共有AudioContext＆高速モード専用ブースト出力ノード＆タイマー管理
 let sharedAudioCtx = null;
+let fastBoostInputNode = null;
 let spinSoundTimer = null;
 let spinTickStep = 0;
 let testSpinTimeout = null;
@@ -739,11 +755,42 @@ function clearPityFlash() {
 function getAudioCtx() {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return null;
-  if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+    fastBoostInputNode = null;
+  }
   if (sharedAudioCtx.state === 'suspended') {
     sharedAudioCtx.resume().catch(() => {});
   }
   return sharedAudioCtx;
+}
+
+// v1.3.5：高速モード専用 音割れ防止リミッター付きブースト出力ノード
+function getFastBoostDestination(ctx) {
+  if (!ctx) return null;
+  if (fastBoostInputNode) return fastBoostInputNode;
+  try {
+    const preGain = ctx.createGain();
+    preGain.gain.value = 2.4;
+
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.08;
+      preGain.connect(limiter);
+      limiter.connect(ctx.destination);
+    } else {
+      preGain.connect(ctx.destination);
+    }
+
+    fastBoostInputNode = preGain;
+    return fastBoostInputNode;
+  } catch (e) {
+    return ctx.destination;
+  }
 }
 
 function initAudioUnlockListeners() {
@@ -932,7 +979,9 @@ function notifyLockedScanAttempt() {
   const now = Date.now();
   if (now - lastLockWarnTime > 900) {
     lastLockWarnTime = now;
-    playTone('alert');
+    const isFast = !isSlotFeatureEnabled();
+    playTone('alert', null, isFast);
+    if (isFast) triggerFastModeVibrate('alert');
     showToast('🔒 🚨重要通知の確認待ち！枠を0.5秒以上あけて2回タップで解除');
   }
 }
@@ -1218,10 +1267,12 @@ function verifyTimedOutScanInHistory(rawClean, prevMaxRowNum) {
       const nameEl = document.getElementById('recent-name');
       const notifEl = document.getElementById('recent-notif');
       const hintEl = document.getElementById('alert-tap-hint');
+      const isFast = !isSlotFeatureEnabled();
 
       if (matched) {
         // 裏で記録完了していた！（再スキャンによる重複事故を防止）
         const hasAlert = !!(matched.c && String(matched.c).indexOf('🚨') !== -1);
+        const hasWinner = hasWinnerNotifText(matched.c);
         const slotNote = matched.h ? `\n🎰 スロット結果：${matched.h}` : '';
 
         nameEl.innerText = matched.d || rawClean;
@@ -1238,15 +1289,18 @@ function verifyTimedOutScanInHistory(rawClean, prevMaxRowNum) {
           notifEl.innerText = matched.c + slotNote + '\n（✅ 裏で記録済み・再スキャン不要）';
           hintEl.innerText = '🔒 🚨確認後、枠を0.5秒以上あけて2回タップでロック解除';
           engageAlertLock();
-          playTone('alert');
+          playTone('alert', null, isFast);
+          if (isFast) triggerFastModeVibrate('alert');
         } else if (matched.c || matched.h) {
           card.className = 'recent-card win';
           notifEl.innerText = (matched.c ? (matched.c + '\n') : '') + '✅ 裏で記録完了していました（再スキャン不要）' + slotNote;
-          playTone('ok');
+          playTone(isFast ? 'fastDone' : 'ok', null, isFast);
+          if (isFast) triggerFastModeVibrate(hasWinner ? 'alert' : 'ok');
         } else {
           card.className = 'recent-card';
           notifEl.innerText = '✅ 裏で記録完了していました（再スキャン不要）';
-          playTone('ok');
+          playTone(isFast ? 'fastDone' : 'ok', null, isFast);
+          if (isFast) triggerFastModeVibrate('ok');
         }
 
         if (matched.h) {
@@ -1336,6 +1390,8 @@ function submitScan(rawVal) {
     startSlotSpin();
   } else {
     clearPityFlash();
+    // v1.3.5：自動高速打刻モード（スロットOFF）時は読取直後にパターン2（ブースト適用・バイブなし）を鳴らす
+    playTone('fastRead', null, true);
   }
 
   document.getElementById('recent-card').className = 'recent-card';
@@ -1361,8 +1417,10 @@ function submitScan(rawVal) {
         lastScanTime = 0;
         if (typeof resetDeviceScanDedup === 'function') resetDeviceScanDedup();
 
+        const isFastErr = !slotEnabledNow;
         if (slotEnabledNow) stopSlotImmediate(['❌', '❌', '❌'], errMsg);
-        playTone('error');
+        playTone('error', null, isFastErr);
+        if (isFastErr) triggerFastModeVibrate('error');
         showToast('⚠️ ' + errMsg);
         if (typeof showCameraTopError === 'function') showCameraTopError('⚠️ ' + errMsg, 3200);
         syncAllInputLockStates();
@@ -1371,6 +1429,7 @@ function submitScan(rawVal) {
       }
 
       const hasAlertNotif = !!(res.notif && String(res.notif).indexOf('🚨') !== -1);
+      const hasWinnerNotif = hasWinnerNotifText(res.notif);
       updateRecentCard(res, hasAlertNotif);
 
       if (res.isDuplicate && typeof showCameraTopError === 'function') {
@@ -1384,7 +1443,7 @@ function submitScan(rawVal) {
         applyDashboard(res.dashboard);
       }
 
-      // スロットOFF（またはスロット無効レスポンス）の場合：即座に完了音を鳴らして次の受付へ
+      // スロットOFF（またはスロット無効レスポンス）の場合：即座に高速モード完了音＋結果別バイブを鳴らして次の受付へ
       if (!isSlotFeatureEnabled() || (res.slotResult && res.slotResult.slotDisabled)) {
         clearAllSlotTimers();
         stopSpinSoundLoop();
@@ -1394,16 +1453,18 @@ function submitScan(rawVal) {
         syncAllInputLockStates();
 
         if (res.isDuplicate) {
-          playTone('buzzer');
+          playTone('buzzer', null, true);
+          triggerFastModeVibrate('error');
         } else {
-          playTone('ok');
+          playTone('fastDone', null, true);
+          triggerFastModeVibrate((hasAlertNotif || hasWinnerNotif) ? 'alert' : 'ok');
         }
 
         if (hasAlertNotif) {
           clearTimeout(alertSoundTimer);
           alertSoundTimer = setTimeout(() => {
-            if (isAlertFlashing || isAlertLocked) playTone('alert');
-          }, 450);
+            if (isAlertFlashing || isAlertLocked) playTone('alert', null, true);
+          }, 360);
         } else if (!isAlertLocked) {
           focusScanInput();
         }
@@ -1426,6 +1487,7 @@ function submitScan(rawVal) {
 
       const isTimeout = !!(err && err.isTimeout);
       const errMsg = (err && err.message) ? err.message : String(err);
+      const isFastErr = !slotEnabledNow;
 
       if (slotEnabledNow) {
         stopSlotImmediate(
@@ -1433,7 +1495,8 @@ function submitScan(rawVal) {
           isTimeout ? '⏱️ タイムアウト（履歴確認中...）' : '⚠️ 通信エラー（履歴確認中...）'
         );
       }
-      playTone('error');
+      playTone('error', null, isFastErr);
+      if (isFastErr) triggerFastModeVibrate('error');
 
       const card = document.getElementById('recent-card');
       const nameEl = document.getElementById('recent-name');
@@ -1779,13 +1842,14 @@ function previewSoundRow(type) {
   }
 }
 
-function playTone(type, overrideStyle) {
+function playTone(type, overrideStyle, useBoost) {
   if (isMuted) return;
   try {
     const ctx = getAudioCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
     const style = overrideStyle || activeSounds[type] || 'basic';
+    const outNode = useBoost ? (getFastBoostDestination(ctx) || ctx.destination) : ctx.destination;
 
     function beep(freq, start, dur, wave, vol, endGain) {
       const osc = ctx.createOscillator();
@@ -1797,7 +1861,7 @@ function playTone(type, overrideStyle) {
       gain.gain.setValueAtTime(v, start);
       gain.gain.exponentialRampToValueAtTime(eg, start + dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(outNode);
       osc.start(start);
       osc.stop(start + dur);
     }
@@ -1812,7 +1876,7 @@ function playTone(type, overrideStyle) {
       gain.gain.setValueAtTime(v, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(outNode);
       osc.start(start);
       osc.stop(start + dur);
     }
@@ -1832,9 +1896,24 @@ function playTone(type, overrideStyle) {
       gain.gain.setValueAtTime(vol || 0.22, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(outNode);
       lfo.start(start); osc.start(start);
       lfo.stop(start + dur); osc.stop(start + dur);
+    }
+
+    // v1.3.5：自動高速打刻モード専用 パターン2（QR読取直後：軽快な2連ビープ「ピピッ」）
+    if (type === 'fastRead') {
+      beep(1320, now, 0.045, 'triangle', 0.26);
+      beep(1760, now + 0.055, 0.06, 'triangle', 0.28);
+      return;
+    }
+
+    // v1.3.5：自動高速打刻モード専用 パターン3（記録完了：爽やか上昇チャイム「ピロリン♪」）
+    if (type === 'fastDone') {
+      beep(880, now, 0.06, 'sine', 0.26);
+      beep(1175, now + 0.065, 0.065, 'sine', 0.28);
+      beep(1568, now + 0.135, 0.15, 'triangle', 0.30);
+      return;
     }
 
     if (type === 'alert') {
@@ -1890,7 +1969,7 @@ function playTone(type, overrideStyle) {
         osc2.frequency.setValueAtTime(1760, now);
         gain.gain.setValueAtTime(0.20, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-        osc1.connect(gain); osc2.connect(gain); gain.connect(ctx.destination);
+        osc1.connect(gain); osc2.connect(gain); gain.connect(outNode);
         osc1.start(now); osc2.start(now);
         osc1.stop(now + 0.35); osc2.stop(now + 0.35);
       } else if (style === 'funny') {
@@ -1990,7 +2069,7 @@ function playTone(type, overrideStyle) {
         osc2.frequency.setValueAtTime(156, now);
         gain.gain.setValueAtTime(0.30, now);
         gain.gain.exponentialRampToValueAtTime(0.01, now + 0.40);
-        osc1.connect(gain); osc2.connect(gain); gain.connect(ctx.destination);
+        osc1.connect(gain); osc2.connect(gain); gain.connect(outNode);
         osc1.start(now); osc2.start(now);
         osc1.stop(now + 0.40); osc2.stop(now + 0.40);
       } else if (style === 'funny') {
@@ -2006,7 +2085,7 @@ function playTone(type, overrideStyle) {
         lfo.connect(lfoGain); lfoGain.connect(osc.frequency);
         gain.gain.setValueAtTime(0.24, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
-        osc.connect(gain); gain.connect(ctx.destination);
+        osc.connect(gain); gain.connect(outNode);
         lfo.start(now); osc.start(now);
         lfo.stop(now + 0.62); osc.stop(now + 0.62);
       } else if (style === 'retro') {
