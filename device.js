@@ -1,7 +1,8 @@
 // =========================================================================
-// device.js (打刻でGO Luckyスロット v1.3.3 共通版)
+// device.js (打刻でGO Luckyスロット v1.3.5 共通版)
 // 複数GASアプリ切替 / 復元用URL・QR / GAS API通信(打刻15秒・重い処理60秒タイムアウト) / カメラQR / Web NFC
 // URLパス自動判定（lucky-slot-nara: NARA_系維持 / その他: DAKOKU_DE_GO_系統一＋旧DAKOKUGO_自動引継）
+// v1.3.5：自動高速打刻モード（スロットOFF）時は読取直後バイブをスキップし、結果確定時の振動に統一
 // =========================================================================
 
 const DEVICE_PROFILE = (function() {
@@ -1247,7 +1248,9 @@ function handleDetectedQrCode(rawVal) {
   qrLastCode = clean;
   qrLastTime = now;
 
-  if (navigator.vibrate) {
+  // v1.3.5：自動高速打刻モード（スロットOFF）時は読取直後バイブをスキップ（結果確定時の振動に統一）
+  const isFastMode = (typeof isSlotFeatureEnabled === 'function' && !isSlotFeatureEnabled());
+  if (!isFastMode && navigator.vibrate) {
     try { navigator.vibrate(60); } catch (e) {}
   }
   if (typeof submitScan === 'function') {
@@ -1318,7 +1321,9 @@ async function startNfcReader() {
       nfcLastCode = payload;
       nfcLastTime = now;
 
-      if (navigator.vibrate) {
+      // v1.3.5：自動高速打刻モード（スロットOFF）時は読取直後バイブをスキップ（結果確定時の振動に統一）
+      const isFastMode = (typeof isSlotFeatureEnabled === 'function' && !isSlotFeatureEnabled());
+      if (!isFastMode && navigator.vibrate) {
         try { navigator.vibrate(80); } catch (e) {}
       }
       if (typeof submitScan === 'function') {
